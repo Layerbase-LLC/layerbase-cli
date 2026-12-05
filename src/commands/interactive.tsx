@@ -1,27 +1,20 @@
-import { render, Box, Text } from 'ink'
+import { render } from 'ink'
 import { Prompt } from '@/ui/prompt'
-import { Menu } from '@/ui/menu'
-import type { MenuItem } from '@/ui/menu'
-import { Connecting } from '@/ui/connecting'
 import { runView } from '@/ui/run-view'
 import { loadCredentials } from '@/lib/config'
 import type { StoredCredentials } from '@/lib/config'
 import { decodeTokenClaims } from '@/lib/token'
 import { resolveInput, availableCommands } from '@/lib/commands'
-import { listDatabases } from '@/lib/cloud-api'
-import type { CloudDatabase } from '@/lib/cloud-api'
-import { branchHint } from '@/lib/database-list'
 import { runSpindb } from '@/lib/run-spindb'
 import { connectToDatabase } from '@/commands/connect'
+import { selectDatabase } from '@/ui/database-picker'
 import { runClone } from '@/commands/clone'
 import { App } from '@/ui/app'
 import type { CommandFlags } from '@/ui/app'
-import { forOutput } from '@/lib/cli-output'
 
 const ACCENT_ANSI = '\x1b[38;2;124;156;255m'
 const DIM = '\x1b[2m'
 const RESET = '\x1b[0m'
-const BACK = '__back__'
 
 function accountText(creds: StoredCredentials | null): string {
   if (!creds) return 'Not signed in'
@@ -59,56 +52,6 @@ async function promptOnce(creds: StoredCredentials | null): Promise<string> {
     <Prompt commands={commands} onSubmit={resolve} />
   ))
   return raw ?? '/quit'
-}
-
-async function pickDatabase(
-  databases: CloudDatabase[],
-): Promise<string | null> {
-  const items: MenuItem[] = databases.map((db) => {
-    // A branch and its parent can look identical here (same engine, same
-    // status), so name the parent when the row is a branch.
-    const branch = branchHint(db)
-    return {
-      label: db.name,
-      value: db.id,
-      hint: branch
-        ? `${db.engine} · ${db.status} · ${branch}`
-        : `${db.engine} · ${db.status}`,
-    }
-  })
-  items.push({ label: 'Back', value: BACK })
-  const chosen = await runView<string>((resolve) => (
-    <Box flexDirection="column" paddingY={1}>
-      <Text bold>Pick a database to connect to</Text>
-      <Box marginTop={1}>
-        <Menu items={items} onSelect={resolve} />
-      </Box>
-    </Box>
-  ))
-  // Ctrl+C (null) or Back both mean "cancel".
-  return chosen === null || chosen === BACK ? null : chosen
-}
-
-// List the user's databases and let them pick one (used when /connect or /clone
-// is run without a db argument). Returns null on error / empty / cancel.
-async function selectDatabase(): Promise<string | null> {
-  const spinner = render(<Connecting label="Loading your databases..." />)
-  let databases: CloudDatabase[]
-  try {
-    databases = await listDatabases()
-  } catch (error) {
-    spinner.unmount()
-    process.stderr.write(`${forOutput((error as Error).message)}\n`)
-    return null
-  }
-  spinner.unmount()
-  if (databases.length === 0) {
-    process.stdout.write(
-      'No databases yet. Create one at https://layerbase.com.\n',
-    )
-    return null
-  }
-  return pickDatabase(databases)
 }
 
 async function runConnectFlow(dbRef: string | undefined): Promise<void> {

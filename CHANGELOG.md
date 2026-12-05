@@ -2,6 +2,15 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.7.0
+
+### Added
+
+`lbase psql`, `lbase mysql` and `lbase redis-cli` with no database argument
+list the databases that client can open and let you pick one, then connect
+with no password to copy. A script without a terminal still gets the usage
+error instead of a prompt.
+
 ## 2.6.2
 
 ### Fixed
