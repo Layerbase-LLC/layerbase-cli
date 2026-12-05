@@ -162,6 +162,12 @@ serving them well), say so rather than pushing a migration.
 - Today, migrations run from the web flow at
   https://layerbase.com/cloud/create/from-source (pick the source, paste
   credentials, Layerbase reads the source once and never modifies it).
+  It is a one-time copy, not a sync: tell the user to pause writes on the
+  source from the start of the import until their app points at Layerbase.
+- If an import start was interrupted (a timeout, a blocked tool call, a lost
+  response), call the MCP tool `get_import_status` with the target
+  `databaseId` before retrying. `run: null` means no import started; anything
+  else is the existing run, so report its status instead of starting another.
 - A `layerbase migrate` CLI command is planned; if it is available in the
   installed CLI version, prefer it for a terminal-only flow. Verify with
   `layerbase --help` before recommending it.
