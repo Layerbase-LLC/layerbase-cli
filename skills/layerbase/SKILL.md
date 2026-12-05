@@ -168,9 +168,10 @@ serving them well), say so rather than pushing a migration.
   response), call the MCP tool `get_import_status` with the target
   `databaseId` before retrying. `run: null` means no import started; anything
   else is the existing run, so report its status instead of starting another.
-- A `layerbase migrate` CLI command is planned; if it is available in the
-  installed CLI version, prefer it for a terminal-only flow. Verify with
-  `layerbase --help` before recommending it.
+- From a terminal, `layerbase migrate --source <id> --target <db>` runs the
+  same import into an existing cloud database (CLI 1.2.0 and later). Create the
+  target first with `layerbase cloud create`. `layerbase migrate --help` lists
+  every source and its credential flags; add `--json` for scripts.
 - For a fresh database, `POST /v1/databases` or `layerbase cloud create` (see
   section 4).
 - On a team with a dedicated server, a create can name where the database goes:
