@@ -29,13 +29,22 @@ export type LaunchPlan = {
   tempFile?: TempFile
 }
 
+const COMMAND_ENGINES: Record<string, ReadonlySet<string>> = {
+  psql: PG_FAMILY,
+  'redis-cli': REDIS_FAMILY,
+  mysql: MYSQL_FAMILY,
+}
+
+// The engines a client alias can drive, or undefined for `connect`, which
+// picks the client from the engine.
+export function enginesForCommand(
+  command: string,
+): ReadonlySet<string> | undefined {
+  return COMMAND_ENGINES[command]
+}
+
 function commandMatchesEngine(command: string, engine: string): void {
-  const aliasFamily: Record<string, Set<string>> = {
-    psql: PG_FAMILY,
-    'redis-cli': REDIS_FAMILY,
-    mysql: MYSQL_FAMILY,
-  }
-  const expected = aliasFamily[command]
+  const expected = enginesForCommand(command)
   if (expected && !expected.has(engine)) {
     throw new Error(
       `\`layerbase ${command}\` does not match engine "${engine}". ` +
