@@ -51,7 +51,7 @@ const UNIFIED_HELP = `
     cloud connect <db>            Connect with the engine's native client
     cloud clone <db> [name]       Clone a cloud database into local spindb
     cloud connection-string <db>  Print the connection string (reveals password)
-    psql / mysql / redis-cli <db> Connect to a cloud database by engine
+    psql / mysql / redis-cli [db] Connect to a cloud database by engine
     promote <file-or-container>   Put a local database in the cloud, data included
     migrate --source <s> --target <db>  Import an external database into a cloud DB
     import <dumpfile> --target <db>      Import a dump file into a cloud database
@@ -132,7 +132,7 @@ const CLOUD_HELP = `
     lbase cloud clone <db> [name]  Clone a cloud database into local spindb
     lbase cloud connection-string <db> (alias: url)
                                    Print the connection string (reveals password)
-    lbase psql / mysql / redis-cli <db>  Connect to a cloud database by engine
+    lbase psql / mysql / redis-cli [db]  Connect by engine (no db: pick one)
 
   "<db>" accepts a cloud database id or its name. Set LAYERBASE_API_KEY (or pass
   --api-key) to run these headlessly with no browser login.

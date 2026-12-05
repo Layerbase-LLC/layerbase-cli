@@ -101,7 +101,7 @@ These are the only verbs layerbase owns; everything else is spindb.
 | `lbase cloud connect <db>` | Connect with the engine's native client. |
 | `lbase cloud clone <db> [name]` | Clone a cloud database into a local spindb container. |
 | `lbase cloud connection-string <db>` | Print the connection string (reveals the password; alias: `url`; `--json`). |
-| `lbase psql <db>` | Connect to a cloud Postgres-family database. |
+| `lbase psql [db]` | Connect to a cloud Postgres-family database. With no `db`, pick one from a list. |
 | `lbase redis-cli <db>` | Connect to a cloud Redis / Valkey database. |
 | `lbase mysql <db>` | Connect to a cloud MySQL / MariaDB database. |
 | `lbase promote <file-or-container>` | Create a cloud database from a local file or spindb container, data included (`--server <s>`, see [Choosing a server](#choosing-a-server)). |

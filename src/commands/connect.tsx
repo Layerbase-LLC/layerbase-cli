@@ -1,7 +1,8 @@
 import { render } from 'ink'
 import { Connecting } from '@/ui/connecting'
 import { getConnectionInfo } from '@/lib/cloud-api'
-import { buildLaunchPlan } from '@/lib/engines'
+import { buildLaunchPlan, enginesForCommand } from '@/lib/engines'
+import { selectDatabase } from '@/ui/database-picker'
 import { runClient } from '@/lib/launch'
 import { printConnectionInfo } from '@/lib/format'
 import type { CommandFlags } from '@/ui/app'
@@ -55,9 +56,15 @@ export async function connectToDatabase(options: {
 // CLI entrypoint for connect/psql/redis-cli/mysql: resolve + launch, then exit.
 export async function runExec(options: ExecOptions): Promise<void> {
   const { command, flags } = options
-  const dbRef = options.args[0]
+  // No db argument: pick one in a terminal, never prompt from a script.
+  const dbRef =
+    options.args[0] ??
+    (process.stdin.isTTY
+      ? await selectDatabase({ engines: enginesForCommand(command) })
+      : null)
 
   if (!dbRef) {
+    if (!options.args[0] && process.stdin.isTTY) process.exit(1)
     process.stderr.write(`Usage: layerbase ${command} <db>\n`)
     process.exit(1)
   }
