@@ -2,6 +2,15 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.7.1
+
+### Fixed
+
+`layerbase` no longer crashes at startup with `'react' does not provide an
+export named 'useEffectEvent'` when it is installed globally with pnpm next to
+another CLI that uses an older React. The CLI now ships with its own copy of
+Ink and React built in, so it installs no dependencies at all.
+
 ## 2.7.0
 
 ### Added
