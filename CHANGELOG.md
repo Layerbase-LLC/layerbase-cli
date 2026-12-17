@@ -2,6 +2,19 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.8.0
+
+### Added
+
+`layerbase repo init`: a walkthrough that ties local databases to your git
+branches. Every `git checkout` puts the matching database live on one stable
+port, so your `DATABASE_URL` never changes. Pick Local Mode (your local staging
+database is the primary) or Mirror Mode (production and staging each get a
+database), use an existing local database, create one, or clone one of your
+Layerbase databases to start from. A diagram of the branch flow updates as you
+answer, and the confirm screen shows the equivalent `spindb branch init`
+command for scripting. Requires spindb 0.79.0 or newer.
+
 ## 2.7.1
 
 ### Fixed

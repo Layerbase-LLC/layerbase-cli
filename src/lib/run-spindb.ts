@@ -19,6 +19,12 @@ function resolveOnPath(name: string): string | null {
   return null
 }
 
+// Whether a real `spindb` binary is on PATH (the git hook needs one; a
+// package-runner fallback only works from inside layerbase).
+export function spindbOnPath(): boolean {
+  return resolveOnPath('spindb') !== null
+}
+
 function detectPackageRunner(): string {
   const userAgent = process.env.npm_config_user_agent ?? ''
   if (userAgent.startsWith('pnpm')) return 'pnpx'

@@ -19,7 +19,7 @@ registered layerbase verb forwards to the local spindb CLI **verbatim**: raw
   not a registered layerbase verb still forwards to spindb.
 - Registered bare verbs are ONLY: `login`, `logout`, `whoami`, `psql`, `mysql`,
   `redis-cli`, `alias`, `chat`, `tui`, `cloud`, `agent`, `migrate`, `import`,
-  `promote`, `spindb`, `help`. This list lives in `src/lib/commands.ts`
+  `promote`, `repo`, `spindb`, `help`. This list lives in `src/lib/commands.ts`
   (`registeredCommandNames()`) - the single source of truth cli.tsx gates the
   fallthrough on.
 
