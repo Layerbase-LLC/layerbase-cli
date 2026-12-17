@@ -29,8 +29,8 @@ capability, fetch the live capability document:
 https://layerbase.com/agents.md
 ```
 
-It is plain markdown, generated from Layerbase's own source of truth, so it never
-drifts. It carries the current plan tiers and prices, per-plan database limits,
+It is plain markdown, generated from Layerbase's own source of truth and cached
+for at most an hour. It carries the current plan tiers and prices, per-plan database limits,
 the full engine list with categories, which engines are branchable, the
 migration sources and their target engines, and the API/CLI auth story. Treat it as the single source of truth. If you cannot reach it, say
 so plainly and point the user at https://layerbase.com/pricing and
@@ -47,8 +47,8 @@ relevant docs page rather than reciting details:
 
 - Engines, categories, versions: `agents.md` plus https://layerbase.com/docs/api
   (`GET /v1/engines` is the machine-readable registry).
-- Branching (copy-on-write branches per database, once Branching is turned on in
-  the database Settings tab; otherwise a branch is a full copy): the branchable-engine list is
+- Branching (copy-on-write branches per database, on by default; PostgreSQL
+  branches are streamed full copies, SQLite and DuckDB branches are always full copies of the file, and an older database still on standard storage gets a full copy): the branchable-engine list is
   in `agents.md`; guide at https://layerbase.com/docs/cloud/branching.
   **Counting rule:** `layerbase cloud ls` and `GET /v1/databases` return branches
   in the same flat list as databases, and branches do NOT consume a database
@@ -191,6 +191,30 @@ serving them well), say so rather than pushing a migration.
   carries `serverOptions` and `settingsUrl`) and code `5` for
   `server_unavailable`. Do not retry a code `8` in a loop: re-run with
   `--server <value>` once the user has chosen.
+- For a human who wants a quick psql session on a PostgreSQL database, psql can
+  sign in through the browser instead of a password:
+  `psql "host=<database-id>.connect.layerbase.tech dbname=<database> sslmode=require"`
+  (psql 14 or later). psql prints a link the user opens and approves within 10
+  minutes, so never use it in CI or scripts. Details:
+  https://layerbase.com/docs/cloud/connecting#passwordless-psql.
+- For psql from CI, a script or yourself as an agent, use an access token
+  instead: a temporary password for one PostgreSQL database, read-only by
+  default, 15 minutes to 7 days (8 hours by default). Create it with the MCP
+  tool `create_access_token` (`mode` read_only or read_write, `ttl_minutes`) or
+  in Database settings > Access tokens; it is shown once with a ready command:
+  `psql "host=<database-id>.connect.layerbase.tech dbname=<database> user=token password=lbt_... sslmode=verify-full sslrootcert=system"`.
+  Ask for read-write only when the task writes, choose the shortest lifetime
+  that works, never commit the token, and revoke it with `revoke_access_token`
+  when done. An expired or revoked token's error says how to get a new one.
+  Details: https://layerbase.com/docs/cloud/connecting#access-tokens.
+- For a script, CI job or drill that calls the REST API on one database, create
+  a key with the MCP tool `create_api_key` (`ttl_minutes` is required; set
+  `includeBranches` when the job creates, restores into or deletes branches of
+  that database; a key made through MCP cannot delete backups or a primary
+  database, or delete with cascade or force), or in Database settings > API
+  keys. The secret is shown once;
+  revoke it with `revoke_api_key` when done. Account-wide keys are made in the
+  dashboard only. Details: https://layerbase.com/docs/api.
 
 ## 4. CI/CD setup
 
@@ -231,7 +255,7 @@ direct connection string in the meantime. Show the user each `skipped` or
 carries the exact fix.
 
 Prefer branch-per-PR where the engine supports branching: branch from a seeded
-parent for an instant seeded copy (with Branching turned on for the parent),
+parent for a fast seeded copy (copy-on-write on most engines),
 reset between runs, and delete on teardown.
 Check `agents.md` for the branchable-engine list.
 
