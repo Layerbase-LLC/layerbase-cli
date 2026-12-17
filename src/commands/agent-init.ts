@@ -1,25 +1,24 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import { DEFAULT_API_URL } from '@/lib/cloud-api'
 import type { CommandFlags } from '@/ui/app'
 import { confirm } from '@/lib/confirm'
+import { packageRoot } from '@/lib/package-root'
 
 // Where the canonical skill is served (frontmatter-first text/markdown). The web
 // base is overridable via LAYERBASE_API_URL; LAYERBASE_SKILL_URL overrides the
 // whole URL for testing.
 function skillUrl(): string {
-  return (
-    process.env.LAYERBASE_SKILL_URL ?? `${DEFAULT_API_URL}/skill.md`
-  )
+  return process.env.LAYERBASE_SKILL_URL ?? `${DEFAULT_API_URL}/skill.md`
 }
 
 // The copy bundled in the npm tarball (shipped separately). It has a short
 // leading HTML comment BEFORE the frontmatter; strict skill parsers want `---`
 // on line 1, so strip a leading <!-- ... --> block when installing from it.
-function bundledSkillPath(): string {
-  return fileURLToPath(new URL('../../skills/layerbase/SKILL.md', import.meta.url))
+function bundledSkillPath(): string | null {
+  const root = packageRoot()
+  return root ? join(root, 'skills', 'layerbase', 'SKILL.md') : null
 }
 
 function stripLeadingHtmlComment(content: string): string {
@@ -40,8 +39,10 @@ async function fetchSkill(): Promise<string | null> {
 }
 
 async function readBundledSkill(): Promise<string | null> {
+  const path = bundledSkillPath()
+  if (!path) return null
   try {
-    const raw = await readFile(bundledSkillPath(), 'utf8')
+    const raw = await readFile(path, 'utf8')
     return stripLeadingHtmlComment(raw)
   } catch {
     return null

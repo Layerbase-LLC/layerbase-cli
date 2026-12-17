@@ -1,19 +1,18 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
+import { packageRoot } from '@/lib/package-root'
 
 // The CLI version, read from package.json (the single source of truth) so no
 // version string is ever hardcoded. Used for `--version`, the help header, and
-// the `layerbase-cli/<version>` User-Agent on cloud API requests. Resolved
-// relative to this module: src/lib/version.ts (dev) and dist/lib/version.js
-// (published) both sit two levels below the package.json.
+// the `layerbase-cli/<version>` User-Agent on cloud API requests.
 let cached: string | null = null
 
 export function getVersion(): string {
   if (cached) return cached
   try {
-    const here = dirname(fileURLToPath(import.meta.url))
-    const pkgPath = join(here, '..', '..', 'package.json')
+    const root = packageRoot()
+    if (!root) throw new Error('package.json not found')
+    const pkgPath = join(root, 'package.json')
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version: string }
     cached = pkg.version
   } catch {
