@@ -25,6 +25,8 @@ import { runAgentInit } from '@/commands/agent-init'
 import { runMigrate } from '@/commands/migrate'
 import { runImport } from '@/commands/import'
 import { runPromote } from '@/commands/promote'
+import { runRepoInit } from '@/commands/repo-init'
+import { REPO_INIT_HELP } from '@/lib/repo-init'
 import type { CommandFlags } from '@/ui/app'
 
 const VERSION = getVersion()
@@ -37,6 +39,8 @@ const UNIFIED_HELP = `
     query, pull, menu, ...
     Anything not listed under "Cloud account" runs against your local spindb
     install verbatim, flags included. Run "lbase <cmd> --help" for details.
+    repo init                     Walkthrough: local databases that follow your
+                                  git branches on one stable port
 
   Cloud account
     login / logout / whoami       Manage your Layerbase session
@@ -537,6 +541,12 @@ if (command === 'help') {
     process.exit(0)
   }
   process.exit(await runPromote({ args: rest, flags: cli.flags }))
+} else if (command === 'repo') {
+  if (wantsHelp(rest)) {
+    process.stdout.write(`${REPO_INIT_HELP}\n`)
+    process.exit(0)
+  }
+  process.exit(await runRepoInit({ args: rest }))
 } else if (command === 'cloud') {
   await runCloud(rest, cli.flags)
 } else if (EXEC_COMMANDS.has(command)) {

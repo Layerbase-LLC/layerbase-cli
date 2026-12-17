@@ -114,6 +114,14 @@ export const COMMANDS: CommandSpec[] = [
     requiresAuth: true,
     cliOnly: true,
   },
+  // A BARE verb under the same exception as `promote`: `spindb --help` has no
+  // `repo` command or alias (scripts/check-spindb-collisions.ts keeps that
+  // true), and repo init is a local-first walkthrough that drives spindb.
+  {
+    name: 'repo',
+    summary: 'Set up databases that follow your git branches (repo init)',
+    cliOnly: true,
+  },
   {
     name: 'spindb',
     summary: 'Open the local spindb manager (forwards all args)',
