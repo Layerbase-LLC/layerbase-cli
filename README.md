@@ -17,6 +17,7 @@ Moving a database from your laptop to the cloud usually means new tools, a dump 
 - **Run databases locally:** every [spindb](https://github.com/robertjbass/spindb) command works, with no account
 - **Promote in one command:** SQLite, DuckDB, SQL dumps and supported local databases, data included
 - **Connect safely:** open `psql`, `mysql` or `redis-cli` without typing a password or pasting a connection string
+- **Databases that follow git** - `lbase repo init` ties a local database to your git branches on one stable port
 - **Branch cloud databases:** create, reset and delete a copy per feature or pull request
 - **Migrate from elsewhere:** Neon, Supabase, PlanetScale, Railway, Upstash and more
 - **Built for CI and agents:** API keys, JSON output, meaningful exit codes and an installable agent skill
@@ -79,9 +80,58 @@ Unregistered commands, such as `create` and `list`, still forward to spindb.
 If spindb does not recognize a command either, spindb's own error is shown and
 the exit code is nonzero.
 
+### Databases that follow your git branches
+
+`lbase repo init` walks you through tying local databases to a git repo. After setup, switching branches puts the matching database on one stable port, so your `DATABASE_URL` stays the same.
+
+```bash
+cd my-app
+lbase repo init
+```
+
+A live diagram shows how your choices affect the branch flow.
+
+- **Mode.** In Local Mode (default), feature branches fork from your local staging database. An optional production branch shares that database. In Mirror Mode, production and staging each get their own local database, and feature branches fork from staging or a branch you pick.
+- **Base database.** Use an existing local database, create one, or clone one of your Layerbase databases.
+- **Branch roles and policies.** Pick your staging and production branches. By default, switching branches stops the database you leave. You can choose to delete feature databases without child branches instead. In Mirror Mode, you can also reset staging when you start a new feature branch.
+
+The confirmation screen shows the equivalent `spindb branch init` command for scripts or CI. To create a PostgreSQL database, choose one of these setups.
+
+```bash
+# Local Mode
+lbase branch init myapp --engine postgresql --staging-branch main
+```
+
+```bash
+# Or Mirror Mode
+lbase branch init myapp --engine postgresql --mode mirror \
+  --production-branch main --staging-branch dev
+```
+
+After either command, sync once for the current branch. The git hook handles later branch switches.
+
+```bash
+lbase branch sync
+lbase branch status    # mode, branch roles and the database for this branch
+```
+
+The walkthrough requires spindb 0.79.0 or newer. Keep `spindb` on your `PATH` for the git hook. Starting in 0.80.0, deleting on switch and resetting staging each require a local opt-in. `branch init` sets it for the clone where you choose the policy. Other clones opt in separately with `git config spindb.onSwitch delete` or `git config spindb.resetStagingOnNewFeature true`.
+
+### Bring databases back after a restart
+
+With spindb 0.81.0 or newer, you can restart local databases that were running before a reboot.
+
+```bash
+lbase list --running       # only what is running now
+lbase list --was-running   # previously running servers that are now down
+lbase start --was-running  # start those again, each on its own port
+```
+
+Nothing is installed to run at login. Add `lbase start --was-running` to your own login setup if you want it automatic.
+
 ## Cloud account
 
-These are the only verbs layerbase owns; everything else is spindb.
+Along with `lbase repo init`, layerbase handles the following commands directly.
 
 | Command | Description |
 | --- | --- |
