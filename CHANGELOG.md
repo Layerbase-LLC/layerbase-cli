@@ -2,6 +2,15 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.8.1
+
+### Changed
+
+The README now covers `lbase repo init` with Local Mode and Mirror Mode, the
+`branch init`, `branch sync` and `branch status` commands for databases that
+follow your git branches, and `list --was-running` with `start --was-running`
+for bringing databases back after a restart.
+
 ## 2.8.0
 
 ### Added
