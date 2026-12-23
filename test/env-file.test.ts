@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -177,6 +178,26 @@ test('writeLibsqlEnv: reuses names from .env and leaves .env alone', () => {
       readFileSync(join(directory, '.env.production.local'), 'utf8'),
       "TURSO_DATABASE_URL='https://db.example.com'\nTURSO_AUTH_TOKEN='token-1'\n",
     )
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('writeLibsqlEnv: makes an existing file private and refuses a link', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'layerbase-libsql-env-'))
+  const target = join(directory, '.env.production.local')
+  const values = { directory, url: 'https://db.example.com', token: 'token-1' }
+  try {
+    writeFileSync(target, 'OTHER=1\n', { mode: 0o644 })
+    writeLibsqlEnv(values)
+    assert.equal(statSync(target).mode & 0o777, 0o600)
+    assert.match(readFileSync(target, 'utf8'), /^OTHER=1\n/)
+
+    rmSync(target)
+    writeFileSync(join(directory, '.env'), 'LOCAL=1\n')
+    symlinkSync('.env', target)
+    assert.throws(() => writeLibsqlEnv(values), /symbolic link/)
+    assert.equal(readFileSync(join(directory, '.env'), 'utf8'), 'LOCAL=1\n')
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

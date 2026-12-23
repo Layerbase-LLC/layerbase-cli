@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync } from 'node:fs'
+import { chmodSync, lstatSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   activeEnvKeys,
@@ -79,9 +79,13 @@ export function writeLibsqlEnv(options: {
   const names = pickLibsqlEnvNames(definedEnvKeys(directory))
   const filePath = join(directory, LIBSQL_ENV_FILE)
   // A link to .env would put production values into local development.
-  if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+  const existing = lstatSync(filePath, { throwIfNoEntry: false })
+  if (existing?.isSymbolicLink()) {
     throw new Error(`${LIBSQL_ENV_FILE} is a symbolic link`)
   }
+  // A new file is created private. One that is already there may be readable by
+  // every user of the machine, and it is about to hold a token.
+  if (existing) chmodSync(filePath, 0o600)
   const urlAction = writeEnvAssignment({
     filePath,
     key: names.urlKey,
