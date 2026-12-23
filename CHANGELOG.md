@@ -2,6 +2,21 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.8.2
+
+### Fixed
+
+`lbase promote` and `lbase import` no longer lose recent rows from a SQLite
+database in WAL mode. The newest rows of such a database live in a `-wal` file
+beside it, and only the main file was uploaded. The CLI now uploads a consistent
+snapshot, which works while your app is running and never changes your file. This
+covers local SpinDB SQLite containers too. When a complete copy cannot be made,
+and for a DuckDB file with a `.wal` beside it, the command stops and says what to
+do instead of uploading an incomplete file.
+
+If you promoted or imported a SQLite or DuckDB file with an earlier version while
+an app had it open, compare row counts with your local copy.
+
 ## 2.8.1
 
 ### Changed

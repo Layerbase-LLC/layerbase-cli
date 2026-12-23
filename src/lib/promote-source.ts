@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { basename, extname } from 'node:path'
+import { basename, extname, isAbsolute } from 'node:path'
+import type { FileEngine } from '@/lib/file-snapshot'
 
 // Source detection + cloud-target mapping for `layerbase promote`. The
 // classification half is deliberately PURE (it takes filesystem facts as data)
@@ -57,6 +58,23 @@ export function isSqliteHeader(header: Buffer | null): boolean {
 export function isDuckdbHeader(header: Buffer | null): boolean {
   if (!header || header.length < 12) return false
   return header.subarray(8, 12).toString('latin1') === DUCKDB_MAGIC
+}
+
+// The database file behind a source, when it has one. spindb lists the absolute
+// path of a file-based container as its `database`. promote reads that file
+// itself because `spindb backup` copies only the main file.
+export function localDatabaseFile(
+  source: PromoteSource,
+): { path: string; engine: FileEngine } | null {
+  if (source.kind === 'sqlite' || source.kind === 'duckdb') {
+    return { path: source.path, engine: source.kind }
+  }
+  if (source.kind !== 'spindb') return null
+  const engine = source.instance.engine.toLowerCase()
+  const path = source.instance.database
+  if (engine !== 'sqlite' && engine !== 'duckdb') return null
+  if (!path || !isAbsolute(path)) return null
+  return { path, engine }
 }
 
 // The three-line pgDump recipe we hand people instead of shipping several MB of
