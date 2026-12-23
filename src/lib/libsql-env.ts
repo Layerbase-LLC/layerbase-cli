@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { lstatSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   activeEnvKeys,
@@ -77,6 +78,10 @@ export function writeLibsqlEnv(options: {
   const { directory, url, token } = options
   const names = pickLibsqlEnvNames(definedEnvKeys(directory))
   const filePath = join(directory, LIBSQL_ENV_FILE)
+  // A link to .env would put production values into local development.
+  if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`${LIBSQL_ENV_FILE} is a symbolic link`)
+  }
   const urlAction = writeEnvAssignment({
     filePath,
     key: names.urlKey,

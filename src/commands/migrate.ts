@@ -517,6 +517,14 @@ export async function runMigrate(options: {
         if (flags.writeEnv) envError = reason
       }
     }
+    if (env && isUnignoredByGit(resolve(process.cwd(), env.path))) {
+      process.stderr.write(
+        `Warning: git does not ignore ./${env.path}, and it now holds a live token. Add it to .gitignore.\n`,
+      )
+    }
+    // The importers list what they could not carry (full-text search contents,
+    // a view that failed) under this heading.
+    const needsReview = report?.includes('Review manually:') ?? false
     const dashboard = await dashboardUrl(targetId)
 
     if (json) {
@@ -526,6 +534,7 @@ export async function runMigrate(options: {
         status: run.status,
         databaseId: run.databaseId,
         report,
+        needsReview,
         ...(createdName ? { created: createdName, url } : {}),
         ...(flags.writeEnv ? { env: env ?? { error: envError } } : {}),
       })
@@ -533,6 +542,11 @@ export async function runMigrate(options: {
     }
 
     process.stdout.write(`Migration complete (run ${run.id}).\n`)
+    if (needsReview) {
+      process.stdout.write(
+        'Some items need a manual step before you switch over: see "Review manually" above.\n',
+      )
+    }
     if (url) process.stdout.write(`\nURL: ${forOutput(url)}\n`)
     if (createdName || envError) {
       process.stdout.write(`Dashboard: ${dashboard}\n`)
@@ -542,11 +556,6 @@ export async function runMigrate(options: {
         `Wrote ${env.urlKey} and ${env.tokenKey} to ./${env.path}. ` +
           'Set the same two on your host, then redeploy.\n',
       )
-      if (isUnignoredByGit(resolve(process.cwd(), env.path))) {
-        process.stderr.write(
-          `Warning: git does not ignore ./${env.path}, and it now holds a live token. Add it to .gitignore.\n`,
-        )
-      }
     } else if (envError) {
       process.stderr.write(
         `Skipped --write-env: ${redactSecrets(envError, secrets)}. Copy the URL and token from the dashboard.\n`,

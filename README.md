@@ -451,7 +451,7 @@ source on the default `caching_sha2_password` auth cannot be read by the MariaDB
 dump tools, so use `--source mysql` for those rather than `--source mariadb`.
 
 `--json` on `migrate` prints **one** final result object (no interim progress
-lines): `{ ok, runId, status, databaseId, report }` on success or
+lines): `{ ok, runId, status, databaseId, report, needsReview }` on success or
 `{ ok: false, runId, status, error }` on failure; without `--json`, status and
 progress stream while the migration run polls. `--yes` (`-y`) confirms
 non-interactively; a migration or import may overwrite the target's data, so a
