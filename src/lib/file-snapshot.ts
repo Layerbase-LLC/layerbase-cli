@@ -65,7 +65,9 @@ export function detectSnapshotTools(): SnapshotTools {
         ? async (source, target) => {
             const db = new sqlite.DatabaseSync(source, { readOnly: true })
             try {
-              await sqlite.backup(db, target)
+              // All pages in one step: a backup taken in batches starts over
+              // whenever another process writes, so a busy app could stall it.
+              await sqlite.backup(db, target, { rate: 2 ** 31 - 1 })
             } finally {
               db.close()
             }
