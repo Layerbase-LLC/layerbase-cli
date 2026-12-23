@@ -341,6 +341,11 @@ await writeFile('./dump.sql', await dump.text()) // node:fs/promises
 lbase promote ./dump.sql
 ```
 
+A SQLite file is uploaded as a consistent snapshot, so rows still in its `-wal`
+file are included and your app can keep running. This uses Node 22.16 or newer, or
+the `sqlite3` command-line tool. A DuckDB file with a `.wal` beside it is refused
+until you close the app that has it open.
+
 `--write-env` is opt-in: it rewrites `DATABASE_URL` in `./.env` (creating the
 file when missing), leaves every other line untouched, ignores commented-out
 assignments, and prints what it did. `--json` prints one result object with the

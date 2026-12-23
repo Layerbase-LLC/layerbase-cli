@@ -17,11 +17,13 @@ import { createWithCapacityConsent } from '@/lib/capacity-risk'
 import { askCapacityRisk } from '@/ui/capacity-risk-prompt'
 import { forOutput, reportError, writeJson } from '@/lib/cli-output'
 import { formatBytes, uploadAndImport } from '@/commands/import'
+import { snapshotDatabaseFile } from '@/lib/file-snapshot'
 import { writeEnvAssignment } from '@/lib/env-file'
 import {
   classifySource,
   deriveDatabaseName,
   describeSource,
+  localDatabaseFile,
   mapTargetEngine,
   parseSqliteTarget,
   probePath,
@@ -361,10 +363,19 @@ export async function runPromote(options: {
   let tempDir: string | undefined
   let keepDump = false
   try {
-    // 3. Produce the artifact to upload. A file source IS the artifact; a
-    // spindb container is dumped with spindb's own backup command.
+    // 3. Produce the artifact to upload. A SQLite or DuckDB file is snapshotted
+    // first (its newest rows can live outside the main file), other spindb
+    // containers are dumped with spindb's own backup command, and a SQL dump is
+    // uploaded as it is.
     let dumpPath: string
-    if (source.kind === 'spindb') {
+    const databaseFile = localDatabaseFile(source)
+    if (databaseFile) {
+      tempDir = mkdtempSync(join(tmpdir(), 'layerbase-promote-'))
+      dumpPath = await snapshotDatabaseFile({
+        ...databaseFile,
+        outputDir: tempDir,
+      })
+    } else if (source.kind === 'spindb') {
       tempDir = mkdtempSync(join(tmpdir(), 'layerbase-promote-'))
       say(`Backing up local container "${source.instance.name}"...`)
       dumpPath = await backupSpindbInstance({
