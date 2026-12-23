@@ -79,7 +79,16 @@ export function detectSnapshotTools(): SnapshotTools {
         // An empty init file, because ~/.sqliterc can open another database.
         // Dot-commands have their own quoting rules, so run in the target folder
         // and pass only the plain file name we chose.
-        ['-init', devNull, '-readonly', source, `.backup ${basename(target)}`],
+        // The open read transaction pins one version of the data: without it the
+        // backup starts over whenever another process writes, and can stall.
+        [
+          '-init',
+          devNull,
+          '-readonly',
+          source,
+          'BEGIN; SELECT count(*) FROM sqlite_schema;',
+          `.backup ${basename(target)}`,
+        ],
         { cwd: dirname(target), timeout: SNAPSHOT_TIMEOUT_MS },
       )
     },
