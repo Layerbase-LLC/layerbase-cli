@@ -2,6 +2,29 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.9.0
+
+### Added
+
+Move off Turso in one command:
+
+```bash
+lbase migrate --source turso --create my-app --write-env
+```
+
+`--create <name>` checks the source first, then creates a cloud libSQL database
+and imports into it, so a wrong URL or token never leaves an empty database
+behind. `--write-env` writes the new URL and token to `.env.production.local`
+under the names your app already uses (`TURSO_DATABASE_URL`,
+`TURSO_AUTH_TOKEN`), or `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` when it finds none.
+Your local `.env` is not changed. Both work for `cloudflare-d1` too.
+
+### Changed
+
+`lbase migrate` from Turso or Cloudflare D1 now exits 1 when rows changed in the
+source during the copy, or when row counts do not match. It used to report the
+migration as complete and mention the problem only in the report.
+
 ## 2.8.2
 
 ### Fixed

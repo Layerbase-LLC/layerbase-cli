@@ -28,6 +28,8 @@ export type CommandFlags = {
   source?: string
   target?: string
   sourceDb?: string
+  // migrate: create the target database under this name first.
+  create?: string
   // promote-only flags.
   from?: string
   name?: string
