@@ -81,12 +81,13 @@ export function detectSnapshotTools(): SnapshotTools {
         // and pass only the plain file name we chose.
         // The open read transaction pins one version of the data: without it the
         // backup starts over whenever another process writes, and can stall.
+        // sqlite_master, because the name sqlite_schema needs SQLite 3.33.
         [
           '-init',
           devNull,
           '-readonly',
           source,
-          'BEGIN; SELECT count(*) FROM sqlite_schema;',
+          'BEGIN; SELECT count(*) FROM sqlite_master;',
           `.backup ${basename(target)}`,
         ],
         { cwd: dirname(target), timeout: SNAPSHOT_TIMEOUT_MS },
