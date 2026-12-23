@@ -17,6 +17,7 @@ import {
   readEnvFile,
   writeEnvAssignment,
 } from '@/lib/env-file'
+import { writeLibsqlEnv } from '@/lib/libsql-env'
 
 const URL_A = 'postgresql://u:p@host:5432/db'
 const URL_B = 'postgresql://u:new@host:5432/db'
@@ -156,5 +157,27 @@ test('env: writeEnvAssignment updates an existing file in place', () => {
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('writeLibsqlEnv: reuses names from .env and leaves .env alone', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'layerbase-libsql-env-'))
+  try {
+    const local =
+      '# TURSO_URL=old\nexport TURSO_DATABASE_URL=file:./dev.db\nTURSO_AUTH_TOKEN=\n'
+    writeFileSync(join(directory, '.env'), local)
+    const result = writeLibsqlEnv({
+      directory,
+      url: 'https://db.example.com',
+      token: 'token-1',
+    })
+    assert.equal(result.path, '.env.production.local')
+    assert.equal(readFileSync(join(directory, '.env'), 'utf8'), local)
+    assert.equal(
+      readFileSync(join(directory, '.env.production.local'), 'utf8'),
+      "TURSO_DATABASE_URL='https://db.example.com'\nTURSO_AUTH_TOKEN='token-1'\n",
+    )
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
   }
 })

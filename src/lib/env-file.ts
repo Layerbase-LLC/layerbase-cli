@@ -60,6 +60,14 @@ export function applyEnvAssignment(options: {
   return { contents: `${contents}${separator}${line}\n`, action: 'appended' }
 }
 
+// The keys with an active (not commented-out) assignment.
+export function activeEnvKeys(contents: string): string[] {
+  return contents.split('\n').flatMap((line) => {
+    const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1]
+    return key ? [key] : []
+  })
+}
+
 // ONLY "the file is not there" may be treated as "no file yet". Any other read
 // failure (EACCES, EISDIR, EIO) means a file exists that we could not read, and
 // swallowing it would report `created` and then REPLACE that file with a single

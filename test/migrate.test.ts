@@ -7,6 +7,8 @@ import {
   type MigrateEngine,
 } from '@/lib/migration-catalog'
 import { redactSecrets } from '@/lib/redact'
+import { copyProblem } from '@/commands/migrate'
+import { pickLibsqlEnvNames } from '@/lib/libsql-env'
 
 // ─── Catalog integrity ──────────────────────────────────────────────────────
 
@@ -247,4 +249,43 @@ test('redactSecrets: masks redis, libsql and bearer tokens', () => {
 test('redactSecrets: ignores empty/short secrets so real text survives', () => {
   const out = redactSecrets('all good here', ['', '  ', 'ab'])
   assert.equal(out, 'all good here')
+})
+
+// ─── A finished run whose copy does not match the source ────────────────────
+
+test('copyProblem: reads the importer summary lines, changed source first', () => {
+  const clean =
+    'Migrated 2 table(s).\nRow counts verified: every table matches the source.\n' +
+    'No table changed size while it was being read, so nothing was written to Turso during the import.'
+  assert.equal(copyProblem(clean), null)
+  assert.equal(copyProblem(null), null)
+  assert.equal(
+    copyProblem('1 table(s) had a row-count mismatch (see below).'),
+    'row-count-mismatch',
+  )
+  assert.equal(
+    copyProblem(
+      '1 table(s) had a row-count mismatch (see below).\n' +
+        '1 table(s) were written to DURING the import (see below), so this copy is not a point-in-time snapshot.',
+    ),
+    'source-changed',
+  )
+})
+
+// ─── Env names for a cloud libSQL database ──────────────────────────────────
+
+test('pickLibsqlEnvNames: keeps the names the app already reads', () => {
+  assert.deepEqual(pickLibsqlEnvNames(new Set()), {
+    urlKey: 'LIBSQL_URL',
+    tokenKey: 'LIBSQL_AUTH_TOKEN',
+  })
+  assert.deepEqual(
+    pickLibsqlEnvNames(new Set(['TURSO_CONNECTION_URL', 'TURSO_AUTH_TOKEN'])),
+    { urlKey: 'TURSO_CONNECTION_URL', tokenKey: 'TURSO_AUTH_TOKEN' },
+  )
+  // A local file: database defines no token.
+  assert.deepEqual(pickLibsqlEnvNames(new Set(['TURSO_DATABASE_URL'])), {
+    urlKey: 'TURSO_DATABASE_URL',
+    tokenKey: 'TURSO_AUTH_TOKEN',
+  })
 })
