@@ -1,4 +1,6 @@
-import { readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   importFromR2,
   listDatabases,
@@ -9,6 +11,8 @@ import {
 import type { CloudDatabase, ImportFromR2Result } from '@/lib/cloud-api'
 import { confirm, decideConfirmation } from '@/lib/confirm'
 import { reportError, writeJson } from '@/lib/cli-output'
+import { snapshotDatabaseFile } from '@/lib/file-snapshot'
+import { isDuckdbHeader, isSqliteHeader, probePath } from '@/lib/promote-source'
 import type { CommandFlags } from '@/ui/app'
 
 // Warn (not block) above this size; the cloud enforces its own hard cap and
@@ -96,6 +100,7 @@ export async function runImport(options: {
     )
   }
 
+  let tempDir: string | undefined
   try {
     const targetId = await resolveDatabaseId(targetRef)
     const target: CloudDatabase | undefined = (await listDatabases()).find(
@@ -129,9 +134,26 @@ export async function runImport(options: {
     }
 
     // 3. Presign, size-check against the authoritative cloud cap, upload, import.
+    // A raw database file is snapshotted first: its newest rows can live
+    // outside the main file.
+    const header = probePath(filePath)?.header ?? null
+    const engine = isSqliteHeader(header)
+      ? 'sqlite'
+      : isDuckdbHeader(header)
+        ? 'duckdb'
+        : null
+    let uploadPath = filePath
+    if (engine) {
+      tempDir = mkdtempSync(join(tmpdir(), 'layerbase-import-'))
+      uploadPath = await snapshotDatabaseFile({
+        path: filePath,
+        engine,
+        outputDir: tempDir,
+      })
+    }
     const result = await uploadAndImport({
-      filePath,
-      size,
+      filePath: uploadPath,
+      size: statSync(uploadPath).size,
       targetId,
       onProgress: json
         ? undefined
@@ -148,5 +170,7 @@ export async function runImport(options: {
     return 0
   } catch (error) {
     return reportError(error, json)
+  } finally {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true })
   }
 }
