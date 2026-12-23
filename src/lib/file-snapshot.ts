@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { copyFile } from 'node:fs/promises'
+import { devNull } from 'node:os'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
@@ -32,6 +34,11 @@ export function pendingSidecar(options: {
       ? [`${real}-wal`, `${real}-journal`]
       : [`${real}.wal`]
   return candidates.find(hasContent) ?? null
+}
+
+function fileState(path: string): string {
+  const { size, mtimeNs } = statSync(path, { bigint: true })
+  return `${size}:${mtimeNs}`
 }
 
 // Node prints an ExperimentalWarning the first time node:sqlite loads. It says
@@ -67,18 +74,19 @@ export function detectSnapshotTools(): SnapshotTools {
     sqlite3: async (source, target) => {
       await execFileAsync(
         'sqlite3',
+        // An empty init file, because ~/.sqliterc can open another database.
         // Dot-commands have their own quoting rules, so run in the target folder
         // and pass only the plain file name we chose.
-        ['-readonly', source, `.backup ${basename(target)}`],
+        ['-init', devNull, '-readonly', source, `.backup ${basename(target)}`],
         { cwd: dirname(target), timeout: SNAPSHOT_TIMEOUT_MS },
       )
     },
   }
 }
 
-// Returns the file to upload for a local database file: a consistent copy in
-// `outputDir` when one can be made, otherwise the original, and only when the
-// original is known to be complete.
+// Returns the file to upload for a local database file, always a copy in
+// `outputDir`: a consistent snapshot when a tool can make one, otherwise a plain
+// copy, and only when the original is known to be complete.
 //
 // A SQLite app in WAL mode (the usual choice for a web app) keeps committed
 // rows in `app.db-wal` until a checkpoint, so uploading `app.db` alone silently
@@ -109,9 +117,14 @@ export async function snapshotDatabaseFile(options: {
     }
   }
 
-  // Checked last, so a sidecar that appeared during the attempts still counts.
+  // No snapshot tool worked. Upload a private copy rather than the original,
+  // which an app could still write to while the cloud database is created, and
+  // only when nothing was pending or written while it was copied.
+  const before = fileState(source)
+  const copy = join(outputDir, `copy${extname(source)}`)
+  await copyFile(source, copy)
   const pending = pendingSidecar({ path: source, engine })
-  if (!pending) return source
+  if (!pending && fileState(source) === before) return copy
 
   const fix =
     engine === 'sqlite'
@@ -120,8 +133,11 @@ export async function snapshotDatabaseFile(options: {
         'works too.'
       : 'Close the app that has the database open, or run CHECKPOINT in it, ' +
         'then try again.'
+  const reason = pending
+    ? `has changes that are still in ${pending}`
+    : 'was being written to while it was copied'
   throw new Error(
-    `${source} has changes that are still in ${pending}, so uploading it now ` +
-      `could lose data. Nothing was uploaded. ${fix}`,
+    `${source} ${reason}, so uploading it now could lose data. ` +
+      `Nothing was uploaded. ${fix}`,
   )
 }

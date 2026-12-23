@@ -85,20 +85,19 @@ test('refuses an incomplete SQLite file when no snapshot can be made', async () 
   )
 })
 
-test('uses the original when it is complete and no snapshot can be made', async () => {
+test('uploads a private copy when the file is complete and no snapshot can be made', async () => {
   const path = join(dir, 'plain.db')
   const db = new DatabaseSync(path)
   db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)')
   db.close()
-  assert.equal(
-    await snapshotDatabaseFile({
-      path,
-      engine: 'sqlite',
-      outputDir: out,
-      tools: NO_TOOLS,
-    }),
+  const copy = await snapshotDatabaseFile({
     path,
-  )
+    engine: 'sqlite',
+    outputDir: out,
+    tools: NO_TOOLS,
+  })
+  assert.notEqual(copy, path)
+  assert.equal(countRows(copy), 0)
 })
 
 test('refuses a DuckDB file with a write-ahead log beside it', async () => {
@@ -106,7 +105,7 @@ test('refuses a DuckDB file with a write-ahead log beside it', async () => {
   writeFileSync(path, 'x')
   const snapshot = () =>
     snapshotDatabaseFile({ path, engine: 'duckdb', outputDir: out })
-  assert.equal(await snapshot(), path)
+  assert.notEqual(await snapshot(), path)
   writeFileSync(`${path}.wal`, 'x')
   await assert.rejects(snapshot(), /could lose data/)
 })
