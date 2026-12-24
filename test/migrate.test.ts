@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   MIGRATION_CATALOG,
   catalogSourceIds,
@@ -8,7 +12,11 @@ import {
 } from '@/lib/migration-catalog'
 import { redactSecrets } from '@/lib/redact'
 import { copyProblem } from '@/commands/migrate'
-import { pickLibsqlEnvNames } from '@/lib/libsql-env'
+import {
+  libsqlEnvRefusal,
+  pickLibsqlEnvNames,
+  writeLibsqlEnv,
+} from '@/lib/libsql-env'
 
 // ─── Catalog integrity ──────────────────────────────────────────────────────
 
@@ -274,18 +282,53 @@ test('copyProblem: reads the importer summary lines, changed source first', () =
 
 // ─── Env names for a cloud libSQL database ──────────────────────────────────
 
-test('pickLibsqlEnvNames: keeps the names the app already reads', () => {
-  assert.deepEqual(pickLibsqlEnvNames(new Set()), {
-    urlKey: 'LIBSQL_URL',
-    tokenKey: 'LIBSQL_AUTH_TOKEN',
-  })
-  assert.deepEqual(
-    pickLibsqlEnvNames(new Set(['TURSO_CONNECTION_URL', 'TURSO_AUTH_TOKEN'])),
-    { urlKey: 'TURSO_CONNECTION_URL', tokenKey: 'TURSO_AUTH_TOKEN' },
-  )
-  // A local file: database defines no token.
-  assert.deepEqual(pickLibsqlEnvNames(new Set(['TURSO_DATABASE_URL'])), {
-    urlKey: 'TURSO_DATABASE_URL',
-    tokenKey: 'TURSO_AUTH_TOKEN',
-  })
+test('pickLibsqlEnvNames: the first env file with a name decides', () => {
+  const cases: [string[][], string, string][] = [
+    [[], 'LIBSQL_URL', 'LIBSQL_AUTH_TOKEN'],
+    [
+      [['TURSO_CONNECTION_URL', 'TURSO_AUTH_TOKEN']],
+      'TURSO_CONNECTION_URL',
+      'TURSO_AUTH_TOKEN',
+    ],
+    // A local file: database defines no token.
+    [[['TURSO_DATABASE_URL']], 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'],
+    // Sample names in a later file do not beat the ones production reads.
+    [
+      [
+        ['LIBSQL_URL', 'LIBSQL_AUTH_TOKEN'],
+        ['TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'],
+      ],
+      'LIBSQL_URL',
+      'LIBSQL_AUTH_TOKEN',
+    ],
+    // The URL and the token live in different files.
+    [[['TURSO_AUTH_TOKEN'], ['TURSO_URL']], 'TURSO_URL', 'TURSO_AUTH_TOKEN'],
+  ]
+  for (const [files, urlKey, tokenKey] of cases) {
+    assert.deepEqual(pickLibsqlEnvNames(files.map((keys) => new Set(keys))), {
+      urlKey,
+      tokenKey,
+    })
+  }
+})
+
+test('writeLibsqlEnv: never writes a token into a file git tracks', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'layerbase-env-test-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    assert.equal(spawnSync('git', args, { cwd: directory }).status, 0)
+  const file = join(directory, '.env.production.local')
+  const write = () =>
+    writeLibsqlEnv({ directory, url: 'https://x', token: 't' })
+  writeFileSync(file, 'A=1\n')
+  writeFileSync(join(directory, '.gitignore'), '.env*\n')
+  git('init', '-q')
+  git('add', '-f', '.env.production.local')
+  assert.throws(write, /git rm --cached/)
+  assert.equal(readFileSync(file, 'utf8'), 'A=1\n')
+
+  git('rm', '-q', '--cached', '.env.production.local')
+  assert.equal(libsqlEnvRefusal(directory), null)
+  write()
+  assert.match(readFileSync(file, 'utf8'), /LIBSQL_URL/)
 })

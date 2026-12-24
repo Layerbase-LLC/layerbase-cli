@@ -174,8 +174,10 @@ const MIGRATE_HELP = `
                      LIBSQL_AUTH_TOKEN. Your local .env is not changed
     --server <s>, --accept-capacity-risk  as for "layerbase promote"
 
-  Pause writes to the source first: this is a copy, not a sync. If rows changed
-  while it ran, the command says so, exits 1 and does not write the env file.
+  Pause writes to the source first: this is a copy, not a sync. If a row count
+  changed while it ran, the command says so, exits 1 and does not write the env
+  file. It compares row counts only, so it cannot tell when existing rows were
+  edited during the copy.
 
   Sources and their credential flags
     Connection-string sources (paste one URL with --connection-string, alias --url):
