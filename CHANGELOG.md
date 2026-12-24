@@ -25,6 +25,14 @@ Your local `.env` is not changed. Both work for `cloudflare-d1` too.
 source during the copy, or when row counts do not match. It used to report the
 migration as complete and mention the problem only in the report.
 
+### Fixed
+
+- `lbase migrate` says so when the source rejects its own token or key. It used
+  to say that your Layerbase API key was invalid.
+- `lbase promote` and `lbase import` accept a closed SQLite database that uses
+  `journal_mode=PERSIST` on a machine with no snapshot tool. The leftover
+  `-journal` file was read as unfinished changes.
+
 ## 2.8.2
 
 ### Fixed
