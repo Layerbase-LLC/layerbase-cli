@@ -91,6 +91,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Pull requests do not run the tests, so this is what keeps a broken
+      # version off npm.
+      - name: Run tests
+        run: pnpm test
+
       - name: Publish to npm with OIDC
         id: publish
         run: npm publish
