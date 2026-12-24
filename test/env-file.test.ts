@@ -190,7 +190,10 @@ test('writeLibsqlEnv: makes an existing file private and refuses a link', () => 
   try {
     writeFileSync(target, 'OTHER=1\n', { mode: 0o644 })
     writeLibsqlEnv(values)
-    assert.equal(statSync(target).mode & 0o777, 0o600)
+    // Windows has no owner, group and other permissions.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(target).mode & 0o777, 0o600)
+    }
     assert.match(readFileSync(target, 'utf8'), /^OTHER=1\n/)
 
     rmSync(target)

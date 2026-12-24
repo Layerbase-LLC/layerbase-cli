@@ -437,17 +437,24 @@ export async function runMigrate(options: {
         warn: (text) => process.stderr.write(`${text}\n`),
       })
       targetId = created.id
+      createdName = created.name
       if (created.status !== 'running') {
         const status = await waitForRunning(created.id)
         if (status !== 'running') {
+          // This message says what to do with the database, so it must not get
+          // the note about removing it as well.
+          createdName = null
           throw new Error(
             `"${created.name}" is still ${status} after ${RUNNING_TIMEOUT_MS / 1000}s. ` +
               'It exists and is empty. When `layerbase cloud ls` shows it ' +
-              `running, finish with: layerbase migrate --source ${source.id} --target ${created.name}`,
+              `running, finish with: layerbase migrate --source ${source.id} --target ${created.name}` +
+              (flags.sourceDb
+                ? ` --source-db ${shellQuote(flags.sourceDb)}`
+                : '') +
+              (flags.writeEnv ? ' --write-env' : ''),
           )
         }
       }
-      createdName = created.name
     }
 
     // 6. Kick off + poll.
@@ -592,6 +599,10 @@ function leftoverNote(createdName: string | null): string {
     ? `\nThe cloud database "${createdName}" was created and may hold part of the data. ` +
         `Remove it with: layerbase cloud delete ${createdName} --yes`
     : ''
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
 function landsOnLibsql(source: CatalogSource): boolean {
