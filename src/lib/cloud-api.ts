@@ -1023,6 +1023,21 @@ export async function listServerOptions(): Promise<ServerOptions> {
   }
 }
 
+// The SpinDB version running beside a database, or null when it cannot be read.
+export async function getSpindbVersion(id: string): Promise<string | null> {
+  try {
+    const response = await keyFetch(
+      `/v1/databases/${encodeURIComponent(id)}/container-status`,
+    )
+    const body = (await response.json()) as { containerSpindbVersion?: unknown }
+    return typeof body.containerSpindbVersion === 'string'
+      ? body.containerSpindbVersion
+      : null
+  } catch {
+    return null
+  }
+}
+
 // One entry of the cloud engine catalog (GET /v1/engines). Only the fields the
 // CLI reads are typed; the endpoint returns the full engine registry.
 export type CloudEngineInfo = {

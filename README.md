@@ -298,7 +298,7 @@ lbase promote ./app.db                    # SQLite file
 lbase promote ./analytics.duckdb          # DuckDB file
 lbase promote ./dump.sql                  # Postgres-dialect SQL dump
 lbase promote my-local-pg                 # a local spindb container
-lbase promote ./app.db --write-env --yes  # and rewrite DATABASE_URL in ./.env
+lbase promote ./app.db --write-env --yes  # and save the URL and token for production
 ```
 
 Promote creates a new cloud database, so it shows the same
@@ -314,20 +314,35 @@ pglite|sqlite|duckdb|sql|spindb` forces the kind.
 
 | Source | Cloud target |
 | --- | --- |
-| SQLite file (`.db`, `.sqlite`, `.sqlite3`) | `sqlite` (SQLite storage behind the Postgres wire) |
+| SQLite file (`.db`, `.sqlite`, `.sqlite3`) | `libsql`, or `sqlite` (SQLite storage behind the Postgres wire) with `--target pgsqlite` |
 | DuckDB file (`.duckdb`) | `duckdb` |
 | SQL dump (`.sql`), PGlite dump | `postgresql` |
-| spindb container | the same engine in the cloud |
+| spindb container | the same engine in the cloud (SQLite and libSQL containers follow `--target`) |
 
-`--target libsql` is accepted but currently refused: cloud libSQL restores from a
-data-directory archive, not from a SQLite file, so there is no path that puts a
-local `.db` into it yet. Use the default (`--target pgsqlite`), or
-`lbase migrate --source turso` for an already-hosted libSQL database.
-Desktop-only engines (MongoDB, CockroachDB, SurrealDB) are refused with the
+A SQLite file becomes a libSQL database, which speaks the same SQL. The same
+code can then use the local file in development and the cloud in production:
+
+```ts
+import { createClient } from '@libsql/client'
+
+const db = createClient({
+  url: process.env.LIBSQL_URL ?? 'file:./app.db',
+  authToken: process.env.LIBSQL_AUTH_TOKEN,
+})
+```
+
+Use `--target pgsqlite` when your app connects with a Postgres driver. For a
+database that is already hosted on Turso, use `lbase migrate --source turso`.
+
+If your other cloud databases have not been updated recently, promote can stop
+after creating the libSQL database and ask you to update them in the dashboard
+first. It keeps the snapshot and prints the command that loads it afterwards.
+
+The limit is 100 MB, checked before anything is created. Desktop-only engines (MongoDB, CockroachDB, SurrealDB) are refused with the
 licensing reason and the closest cloud alternative, and a spindb engine whose
 local backup format the cloud import endpoint cannot restore is refused with a
-pointer at `lbase migrate`. Every refusal happens **before** anything is created,
-so an unsupported source never leaves an empty database behind.
+pointer at `lbase migrate`. An unsupported source is refused **before** anything
+is created, so it never leaves an empty database behind.
 
 **PGlite data directories** are not supported directly (that would put several MB
 of WASM in every install). Dump the directory first and promote the `.sql`:
@@ -347,10 +362,14 @@ file are included and your app can keep running. This uses Node 22.16 or newer, 
 the `sqlite3` command-line tool. A DuckDB file with a `.wal` beside it is refused
 until you close the app that has it open.
 
-`--write-env` is opt-in: it rewrites `DATABASE_URL` in `./.env` (creating the
-file when missing), leaves every other line untouched, ignores commented-out
+`--write-env` is opt-in. For libSQL it writes the URL and token to
+`./.env.production.local`, under the names your app already uses or as
+`LIBSQL_URL` and `LIBSQL_AUTH_TOKEN`, so local development stays on the local
+file. For every other engine it rewrites `DATABASE_URL` in `./.env`. It creates
+the file when missing, leaves every other line untouched, ignores commented-out
 assignments, and prints what it did. `--json` prints one result object with the
-database, the connection string, the dashboard URL, and the bytes uploaded.
+database, the connection string (plus `authToken` for libSQL), the dashboard URL,
+and the bytes uploaded.
 `--name` overrides the derived database name. If the import fails after the
 database is created, promote says the database exists and is empty and prints the
 exact retry and delete commands; it never deletes anything on your behalf.
