@@ -1,5 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { basename, extname, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, extname, isAbsolute, join } from 'node:path'
 import type { FileEngine } from '@/lib/file-snapshot'
 
 // Source detection + cloud-target mapping for `layerbase promote`. The
@@ -71,10 +72,24 @@ export function localDatabaseFile(
   }
   if (source.kind !== 'spindb') return null
   const engine = source.instance.engine.toLowerCase()
+  if (engine === 'libsql') {
+    return { path: localLibsqlFile(source.instance.name), engine: 'sqlite' }
+  }
   const path = source.instance.database
   if (engine !== 'sqlite' && engine !== 'duckdb') return null
   if (!path || !isAbsolute(path)) return null
   return { path, engine }
+}
+
+// sqld keeps an ordinary SQLite file inside its data folder. `spindb backup`
+// copies that folder, which can be torn while the server runs and is not a file
+// the cloud can load, so promote snapshots the inner file like any other.
+function localLibsqlFile(container: string): string {
+  const home = process.env.SPINDB_HOME || join(homedir(), '.spindb')
+  return join(
+    ...[home, 'containers', 'libsql', container],
+    ...['data', 'data.db', 'dbs', 'default', 'data'],
+  )
 }
 
 // The three-line pgDump recipe we hand people instead of shipping several MB of
@@ -302,19 +317,6 @@ export const SQLITE_TARGETS: SqliteTarget[] = ['libsql', 'pgsqlite']
 // for the same target.
 const PGSQLITE_ENGINE = 'sqlite'
 
-// libSQL restores from a tar of a live sqld data directory, not from a SQLite
-// file, so there is no shipped path that puts a local .db into a cloud libSQL
-// database. Refused BEFORE anything is created so promote never strands an
-// empty database. Lift this the moment the cloud grows a SQLite-file loader for
-// libSQL (the sqlite -> libsql converter already exists cloud-side for
-// cloud-to-cloud conversions).
-const LIBSQL_UNSUPPORTED =
-  'Promoting into a cloud libSQL database is not supported yet: libSQL ' +
-  'restores from a data-directory archive, not from a SQLite file. Use ' +
-  '`--target pgsqlite` (SQLite storage behind the Postgres wire, which is the ' +
-  'default), or import an existing hosted libSQL database with `lbase migrate ' +
-  '--source turso`.'
-
 export type TargetResult =
   | { ok: true; engine: string }
   | { ok: false; error: string }
@@ -325,10 +327,10 @@ export function mapTargetEngine(options: {
 }): TargetResult {
   const { source, sqliteTarget } = options
 
-  const forSqlite = (): TargetResult =>
-    sqliteTarget === 'libsql'
-      ? { ok: false, error: LIBSQL_UNSUPPORTED }
-      : { ok: true, engine: PGSQLITE_ENGINE }
+  const forSqlite = (): TargetResult => ({
+    ok: true,
+    engine: sqliteTarget === 'libsql' ? 'libsql' : PGSQLITE_ENGINE,
+  })
 
   if (source.kind === 'sqlite') return forSqlite()
   if (source.kind === 'duckdb') return { ok: true, engine: 'duckdb' }
@@ -339,8 +341,8 @@ export function mapTargetEngine(options: {
   const desktopOnly = DESKTOP_ONLY_REASONS[engine]
   if (desktopOnly) return { ok: false, error: desktopOnly }
 
-  if (engine === 'libsql') return { ok: false, error: LIBSQL_UNSUPPORTED }
-  if (engine === 'sqlite') return forSqlite()
+  // A local libSQL container is uploaded as the SQLite file inside it.
+  if (engine === 'sqlite' || engine === 'libsql') return forSqlite()
 
   if (!PROMOTABLE_SPINDB_ENGINES.includes(engine)) {
     return {
@@ -360,7 +362,7 @@ export function mapTargetEngine(options: {
 export function parseSqliteTarget(
   raw: string | undefined,
 ): { ok: true; target: SqliteTarget } | { ok: false; error: string } {
-  if (!raw) return { ok: true, target: 'pgsqlite' }
+  if (!raw) return { ok: true, target: 'libsql' }
   const value = raw.toLowerCase()
   if (value === 'libsql' || value === 'pgsqlite') {
     return { ok: true, target: value }
@@ -432,9 +434,14 @@ function readHeader(path: string): Buffer | null {
 // container does: `spindb list --json` reports the exact binary it installed
 // ('18.6.0'). A bare .sqlite/.duckdb file or a .sql dump carries no version at
 // all, and promote leaves the cloud to pick its own default for those rather
-// than inventing one.
-export function sourceEngineVersion(source: PromoteSource): string | undefined {
+// than inventing one. The same goes for a container that lands on another
+// engine: a SQLite version says nothing about libSQL.
+export function sourceEngineVersion(
+  source: PromoteSource,
+  targetEngine: string,
+): string | undefined {
   if (source.kind !== 'spindb') return undefined
+  if (source.instance.engine.toLowerCase() !== targetEngine) return undefined
   const version = source.instance.version?.trim()
   return version ? version : undefined
 }

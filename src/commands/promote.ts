@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   CloudApiError,
   createDatabase,
   getConnectionInfo,
+  getSpindbVersion,
   listEngines,
   resolveApiKey,
 } from '@/lib/cloud-api'
@@ -21,7 +22,13 @@ import { askCapacityRisk } from '@/ui/capacity-risk-prompt'
 import { forOutput, reportError, writeJson } from '@/lib/cli-output'
 import { formatBytes, uploadAndImport } from '@/commands/import'
 import { snapshotDatabaseFile } from '@/lib/file-snapshot'
-import { writeEnvAssignment } from '@/lib/env-file'
+import { writeEnvAssignment, type EnvWriteAction } from '@/lib/env-file'
+import {
+  isUnignoredByGit,
+  LIBSQL_ENV_FILE,
+  libsqlEnvRefusal,
+  writeLibsqlEnv,
+} from '@/lib/libsql-env'
 import {
   classifySource,
   deriveDatabaseName,
@@ -45,6 +52,10 @@ import type { CommandFlags } from '@/ui/app'
 
 // Free-tier posture of a promoted database (plan decision: promoted databases
 // get plain free-tier rules, nothing special).
+// The cloud's import limit. It only answers with the real number once a target
+// database exists, which is too late to refuse without leaving an empty one.
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024
+
 const WHAT_HAPPENS_NEXT =
   'Free tier: it sleeps after an hour idle and wakes on your next connection.'
 
@@ -235,19 +246,116 @@ async function createWithVersion(options: {
   }
 }
 
-async function resolveConnectionString(
+async function resolveConnection(
   created: CreateDatabaseResult,
-): Promise<string | undefined> {
-  if (created.connectionString) return created.connectionString
+): Promise<{ url?: string; token?: string }> {
+  // libSQL needs its token too, which the create response does not promise.
+  if (created.connectionString && created.engine !== 'libsql') {
+    return { url: created.connectionString }
+  }
   try {
     const info = await getConnectionInfo(created.id)
-    return info.uri
+    return { url: info.uri, token: info.password }
   } catch {
-    return undefined
+    return { url: created.connectionString }
   }
 }
 
-// `layerbase promote <source> [--from pglite] [--target pgsqlite] [--name db]
+// A new database shares its software with the ones already running in the
+// account, and that is only updated while none of them runs or when the owner
+// asks. An unreadable version is left to the import, which checks it again.
+async function assertLoadsSqliteFile(options: {
+  id: string
+  dashboard: string
+}): Promise<void> {
+  const version = await getSpindbVersion(options.id)
+  const parts = /^(\d+)\.(\d+)\./.exec(version ?? '')
+  // SpinDB 0.83 is the first that loads a SQLite file into libSQL.
+  if (!parts || Number(parts[1]) > 0 || Number(parts[2]) >= 83) return
+  throw new Error(
+    'Your databases need an update before one of them can load a SQLite file ' +
+      `into libSQL. Open ${options.dashboard} and update it there: that ` +
+      'restarts your databases, for 10 seconds to 2 minutes. Then load ' +
+      'the data as below. Or promote to the Postgres-wire engine instead with ' +
+      '--target pgsqlite, which needs no update.',
+  )
+}
+
+type EnvResult = {
+  path: string
+  keys: string[]
+  action?: EnvWriteAction
+  error?: string
+}
+
+// libSQL takes two values, and they go to .env.production.local so that local
+// development stays on the local file.
+function writeEnv(options: {
+  engine: string
+  url?: string
+  token?: string
+}): EnvResult {
+  const { engine, url, token } = options
+  const libsql = engine === 'libsql'
+  const path = libsql ? LIBSQL_ENV_FILE : '.env'
+  const failed = (error: string): EnvResult => {
+    process.stderr.write(
+      `Skipped --write-env: could not update ./${path}: ${error}\n`,
+    )
+    return { path, keys: [], error }
+  }
+  if (!url || (libsql && !token)) {
+    return failed('the cloud returned no connection details')
+  }
+  try {
+    if (!libsql) {
+      const action = writeEnvAssignment({
+        filePath: resolve(process.cwd(), path),
+        key: 'DATABASE_URL',
+        value: url,
+      })
+      return { path, keys: ['DATABASE_URL'], action }
+    }
+    const written = writeLibsqlEnv({
+      directory: process.cwd(),
+      url,
+      token: token ?? '',
+    })
+    if (isUnignoredByGit(resolve(process.cwd(), path))) {
+      process.stderr.write(
+        `Warning: git does not ignore ./${path}, and it now holds a live token. Add it to .gitignore.\n`,
+      )
+    }
+    return {
+      path,
+      keys: [written.urlKey, written.tokenKey],
+      action: written.urlAction,
+    }
+  } catch (error) {
+    // The data IS loaded at this point, so an unwritable file is not an import
+    // failure and must not be reported as one.
+    return failed(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function libsqlNextSteps(env: EnvResult | null, file: string): string {
+  const [urlKey = 'LIBSQL_URL', tokenKey = 'LIBSQL_AUTH_TOKEN'] =
+    env?.keys ?? []
+  return (
+    'Connect with @libsql/client. This uses the local file in development and ' +
+    'the cloud when the variables are set:\n' +
+    '  createClient({\n' +
+    `    url: process.env.${urlKey} ?? ${JSON.stringify(`file:${file}`)},\n` +
+    `    authToken: process.env.${tokenKey},\n` +
+    '  })\n' +
+    'Set both on your host, for example with Vercel:\n' +
+    `  vercel env add ${urlKey} production\n` +
+    `  vercel env add ${tokenKey} production\n` +
+    (env?.action ? '' : 'The token is on the dashboard page above.\n')
+  )
+}
+
+// `layerbase promote <source> [--from pglite] [--target libsql|pgsqlite] [--name db]
 //  [--write-env] [--yes] [--server <s>] [--accept-capacity-risk] [--json]`
 export async function runPromote(options: {
   args: string[]
@@ -263,7 +371,7 @@ export async function runPromote(options: {
   const ref = args[0]
   if (!ref) {
     process.stderr.write(
-      'Usage: layerbase promote <file-or-container> [--target pgsqlite] ' +
+      'Usage: layerbase promote <file-or-container> [--target libsql|pgsqlite] ' +
         '[--name <db>] [--write-env] [--yes] [--json]\n',
     )
     return 1
@@ -310,6 +418,16 @@ export async function runPromote(options: {
     return reportError(new Error(target.error), json)
   }
 
+  const toLibsql = target.engine === 'libsql'
+  const envRefusal =
+    flags.writeEnv && toLibsql ? libsqlEnvRefusal(process.cwd()) : null
+  if (envRefusal) {
+    return reportError(
+      new Error(`--write-env: ${envRefusal}. Nothing was created.`),
+      json,
+    )
+  }
+
   const name = deriveDatabaseName({ source, explicit: flags.name })
 
   say(
@@ -347,6 +465,12 @@ export async function runPromote(options: {
     let dumpPath: string
     const databaseFile = localDatabaseFile(source)
     if (databaseFile) {
+      if (!existsSync(databaseFile.path)) {
+        throw new Error(
+          `No database file at ${databaseFile.path}. Nothing was created. If ` +
+            'this is a local container, start it once and add some data first.',
+        )
+      }
       tempDir = mkdtempSync(join(tmpdir(), 'layerbase-promote-'))
       dumpPath = await snapshotDatabaseFile({
         ...databaseFile,
@@ -367,13 +491,19 @@ export async function runPromote(options: {
     if (size === 0) {
       throw new Error(`Nothing to promote: ${dumpPath} is empty.`)
     }
+    if (size > MAX_IMPORT_BYTES) {
+      throw new Error(
+        `Too large to promote: ${formatBytes(size)}. The limit is ` +
+          `${formatBytes(MAX_IMPORT_BYTES)}. Nothing was created.`,
+      )
+    }
 
     // 4. Work out which version the cloud will run, then create the database
     // and wait for it to be importable. The version is resolved against the
     // cloud's own offer list rather than sent raw or left blank: a local
     // PostgreSQL 15 container silently landing on 18 is the behavior this
     // replaces.
-    const localVersion = sourceEngineVersion(source)
+    const localVersion = sourceEngineVersion(source, target.engine)
     const plan = await planCloudVersion({
       engine: target.engine,
       localVersion,
@@ -435,6 +565,12 @@ export async function runPromote(options: {
 
     // 5. Import through the shipped import path.
     try {
+      if (toLibsql) {
+        await assertLoadsSqliteFile({
+          id: created.id,
+          dashboard: await dashboardUrl(created.id),
+        })
+      }
       const imported = await uploadAndImport({
         filePath: dumpPath,
         size,
@@ -442,41 +578,12 @@ export async function runPromote(options: {
         onProgress: json ? undefined : (message) => say(message),
       })
 
-      const connectionString = await resolveConnectionString(created)
+      const connection = await resolveConnection(created)
+      const connectionString = connection.url
       const url = await dashboardUrl(created.id)
-
-      let envAction: string | undefined
-      let envError: string | undefined
-      if (flags.writeEnv) {
-        if (!connectionString) {
-          process.stderr.write(
-            'Skipped --write-env: the cloud API returned no connection ' +
-              'string for this database.\n',
-          )
-        } else {
-          const envPath = resolve(process.cwd(), '.env')
-          try {
-            envAction = writeEnvAssignment({
-              filePath: envPath,
-              key: 'DATABASE_URL',
-              value: connectionString,
-            })
-          } catch (error) {
-            // The data IS loaded at this point, so an unwritable .env is not an
-            // import failure and must not be reported as one. Say what failed
-            // and never claim the file was written.
-            envError = error instanceof Error ? error.message : String(error)
-            process.stderr.write(
-              `Skipped --write-env: could not update ${envPath}: ${envError}\n`,
-            )
-          }
-        }
-      }
-      const envResult = envAction
-        ? { path: '.env', action: envAction }
-        : envError
-          ? { path: '.env', error: envError }
-          : null
+      const env = flags.writeEnv
+        ? writeEnv({ engine: target.engine, ...connection })
+        : null
 
       if (json) {
         writeJson({
@@ -498,9 +605,10 @@ export async function runPromote(options: {
             status: 'running',
           },
           connectionString,
+          ...(toLibsql ? { authToken: connection.token } : {}),
           dashboardUrl: url,
           bytesUploaded: imported.bytesUploaded,
-          env: envResult,
+          env,
         })
         return 0
       }
@@ -513,11 +621,16 @@ export async function runPromote(options: {
         process.stdout.write(`${forOutput(connectionString)}\n\n`)
       process.stdout.write(`Dashboard: ${url}\n`)
       process.stdout.write(`${WHAT_HAPPENS_NEXT}\n`)
-      if (envAction) {
+      if (env?.action) {
         process.stdout.write(
-          `Wrote DATABASE_URL to ./.env (${envAction} the assignment; no other lines changed).\n`,
+          `Wrote ${env.keys.join(' and ')} to ./${env.path} ` +
+            '(no other lines changed).\n',
         )
       }
+      if (toLibsql)
+        process.stdout.write(
+          `\n${libsqlNextSteps(env, source.kind === 'spindb' ? './dev.db' : source.path)}`,
+        )
       return 0
     } catch (error) {
       // The database exists but is empty. Never delete it behind the user's

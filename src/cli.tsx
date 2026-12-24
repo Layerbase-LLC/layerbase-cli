@@ -238,7 +238,7 @@ const IMPORT_HELP = `
 const PROMOTE_HELP = `
   layerbase promote - put a local database in the cloud, data included
 
-    layerbase promote <file-or-container> [--target pgsqlite] [--name <db>]
+    layerbase promote <file-or-container> [--target <t>] [--name <db>]
                       [--from <kind>] [--write-env] [--yes] [--server <s>]
                       [--accept-capacity-risk] [--json]
 
@@ -254,13 +254,13 @@ const PROMOTE_HELP = `
     --from pglite ./dump.sql                a PGlite dump (see below)
 
   Targets
-    SQLite sources land on the cloud SQLite engine (SQLite storage behind the
-    Postgres wire, so psql and every Postgres driver work). --target libsql is
-    accepted but refused for now: libSQL restores from a data-directory archive,
-    not from a SQLite file. DuckDB -> DuckDB, SQL dumps and PGlite -> PostgreSQL,
-    a spindb container -> the same engine in the cloud. Desktop-only engines
+    SQLite sources become a cloud libSQL database, which @libsql/client opens
+    with the same SQL as the local file. --target pgsqlite picks SQLite storage
+    behind the Postgres wire instead, for psql and Postgres drivers. DuckDB ->
+    DuckDB, SQL dumps and PGlite -> PostgreSQL, a spindb container -> the same
+    engine in the cloud (SQLite and libSQL follow --target). Desktop-only engines
     (MongoDB, CockroachDB, SurrealDB) are refused with the licensing reason and
-    the closest cloud alternative.
+    the closest cloud alternative. Up to 100 MB.
 
   PGlite data directories
     Not supported directly (that would ship several MB of WASM in every
@@ -270,10 +270,13 @@ const PROMOTE_HELP = `
 
   Flags
     --name <db>    name the cloud database (default: the file or container name)
-    --target <t>   pgsqlite (default) or libsql, for SQLite sources
+    --target <t>   libsql (default) or pgsqlite, for SQLite sources
     --from <kind>  force the source kind: pglite, sqlite, duckdb, sql, spindb
-    --write-env    rewrite DATABASE_URL in ./.env (opt-in, creates the file if
-                   missing, never touches other lines)
+    --write-env    libSQL: write the URL and token to ./.env.production.local,
+                   under the names your app already uses, else LIBSQL_URL and
+                   LIBSQL_AUTH_TOKEN. Other engines: rewrite DATABASE_URL in
+                   ./.env. Opt-in, creates the file if missing, never touches
+                   other lines
     --yes (-y)     skip the confirmation prompt
     --server <s>   server to create on: shared, or a dedicated server id.
                    Defaults to the team's default server; a refusal lists

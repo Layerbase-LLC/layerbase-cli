@@ -2,6 +2,25 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.10.0
+
+### Added
+
+- `lbase promote` accepts a local SpinDB libSQL container.
+- `lbase promote ./app.db --write-env` writes the new URL and token to
+  `.env.production.local`, under the names your app already uses, or
+  `LIBSQL_URL` and `LIBSQL_AUTH_TOKEN` when it finds none. Your local `.env` is
+  not changed.
+
+### Changed
+
+- **`lbase promote ./app.db` now creates a libSQL database.** It used to create
+  the SQLite engine that speaks the Postgres wire. Scripts that rely on that, or
+  on `--write-env` setting `DATABASE_URL`, need `--target pgsqlite`, which works
+  as before. A local SpinDB SQLite container follows the same rule.
+- `lbase promote` refuses a source over 100 MB before it creates anything. It
+  used to create the database first and then fail.
+
 ## 2.9.0
 
 ### Added
