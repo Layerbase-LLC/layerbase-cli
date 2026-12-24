@@ -34,11 +34,18 @@ function hasContent(path: string): boolean {
 function hasActiveJournal(path: string): boolean {
   if (!hasContent(path)) return false
   const first = Buffer.alloc(1)
-  const file = openSync(path, 'r')
   try {
-    readSync(file, first, 0, 1, 0)
-  } finally {
-    closeSync(file)
+    const file = openSync(path, 'r')
+    try {
+      readSync(file, first, 0, 1, 0)
+    } finally {
+      closeSync(file)
+    }
+  } catch (error) {
+    // Deleted since the size check: a transaction has just ended, so the
+    // database was in use while it was copied.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+    throw error
   }
   return first[0] !== 0
 }

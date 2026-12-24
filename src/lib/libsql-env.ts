@@ -91,10 +91,17 @@ export function libsqlEnvRefusal(directory: string): string | null {
   }
   // .gitignore does not apply to a tracked file, so the next `git commit -a`
   // would publish the token.
-  if (isTrackedByGit(filePath)) {
+  const tracked = isTrackedByGit(filePath)
+  if (tracked) {
     return (
       `git tracks ${LIBSQL_ENV_FILE}, so a commit could publish the token. ` +
       `Run \`git rm --cached ${LIBSQL_ENV_FILE}\` and add it to .gitignore first`
+    )
+  }
+  if (tracked === null) {
+    return (
+      `git could not say whether it tracks ${LIBSQL_ENV_FILE}, and a commit could publish the token. ` +
+      'Run `git status` here to see what is wrong, or leave out --write-env'
     )
   }
   return null
@@ -141,8 +148,19 @@ function gitStatus(args: string[], filePath: string): number | null {
   }).status
 }
 
-function isTrackedByGit(filePath: string): boolean {
-  return gitStatus(['ls-files', '--error-unmatch', '--'], filePath) === 0
+// Null when git could not say: it is missing, timed out or refused the
+// repository. The same exit code outside any repository means untracked.
+function isTrackedByGit(filePath: string): boolean | null {
+  const status = gitStatus(['ls-files', '--error-unmatch', '--'], filePath)
+  if (status === 0) return true
+  if (status === 1) return false
+  return isInsideRepository(dirname(filePath)) ? null : false
+}
+
+function isInsideRepository(directory: string): boolean {
+  if (existsSync(join(directory, '.git'))) return true
+  const parent = dirname(directory)
+  return parent !== directory && isInsideRepository(parent)
 }
 
 // True only when git says the file would be committed. No git, or no

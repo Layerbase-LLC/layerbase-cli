@@ -331,4 +331,10 @@ test('writeLibsqlEnv: never writes a token into a file git tracks', (t) => {
   assert.equal(libsqlEnvRefusal(directory), null)
   write()
   assert.match(readFileSync(file, 'utf8'), /LIBSQL_URL/)
+
+  // git cannot read this repository, so it cannot say what is tracked.
+  rmSync(join(directory, '.git'), { recursive: true })
+  assert.equal(libsqlEnvRefusal(directory), null)
+  writeFileSync(join(directory, '.git'), 'broken')
+  assert.throws(write, /git could not say/)
 })
