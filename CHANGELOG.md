@@ -2,6 +2,16 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## 2.10.1
+
+### Fixed
+
+- `lbase promote ./app.db` now says that your databases need an update before it
+  creates one, when the databases you already run show it. It used to create an
+  empty database first.
+- The code it prints for a local SpinDB database shows the real path of the file,
+  or a marked placeholder, instead of a made-up `./dev.db`.
+
 ## 2.10.0
 
 ### Added
