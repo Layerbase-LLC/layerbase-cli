@@ -600,6 +600,8 @@ export type CloudDatabase = {
   // it. Anything else is ignored by the TUI.
   server?: string | null
   serverPool?: string | null
+  // 'member' on a database of a team someone else owns.
+  access?: string | null
   // Rich fields from GET /v1/databases. The browser-token fan-out may omit
   // them. Connection strings stay off the TUI even when the payload has them.
   created_at?: string | null
