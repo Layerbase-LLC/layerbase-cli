@@ -1,5 +1,12 @@
 import { execFile } from 'node:child_process'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { devNull } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
@@ -21,6 +28,21 @@ function hasContent(path: string): boolean {
   return existsSync(path) && statSync(path).size > 0
 }
 
+// With journal_mode=PERSIST a commit zeroes the journal's header and leaves the
+// file. SQLite itself takes a zero first byte to mean there is nothing to roll
+// back. It is also zero early in a transaction, before the database file changes.
+function hasActiveJournal(path: string): boolean {
+  if (!hasContent(path)) return false
+  const first = Buffer.alloc(1)
+  const file = openSync(path, 'r')
+  try {
+    readSync(file, first, 0, 1, 0)
+  } finally {
+    closeSync(file)
+  }
+  return first[0] !== 0
+}
+
 // Files the engine keeps beside the database while committed data (or a
 // transaction to roll back) is not yet in the main file. SQLite and DuckDB name
 // them after the REAL file, so a symlinked path has to be resolved first.
@@ -29,11 +51,11 @@ export function pendingSidecar(options: {
   engine: FileEngine
 }): string | null {
   const real = realpathSync(options.path)
-  const candidates =
-    options.engine === 'sqlite'
-      ? [`${real}-wal`, `${real}-journal`]
-      : [`${real}.wal`]
-  return candidates.find(hasContent) ?? null
+  const wal = options.engine === 'sqlite' ? `${real}-wal` : `${real}.wal`
+  if (hasContent(wal)) return wal
+  const journal = `${real}-journal`
+  if (options.engine === 'sqlite' && hasActiveJournal(journal)) return journal
+  return null
 }
 
 function fileState(path: string): string {

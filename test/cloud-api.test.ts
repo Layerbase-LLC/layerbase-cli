@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   buildCreateDatabaseBody,
   CloudApiError,
+  configureCloudAuth,
+  discoverSources,
   isCreateRouteMissing,
   isDatabaseNotHereError,
   mergeDatabaseLists,
@@ -351,4 +353,19 @@ test('create body: server travels only when chosen', () => {
     }).server,
     'shared',
   )
+})
+
+test('a migration names whose credentials were rejected', async (t) => {
+  configureCloudAuth({ apiKey: 'sk_test' })
+  t.after(() => configureCloudAuth({}))
+  const answers = [
+    { error: 'Turso rejected the credentials.' },
+    { error: 'Invalid API key.', code: 'api_key_invalid' },
+  ]
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(answers.shift(), { status: 401 }),
+  )
+  const discover = () => discoverSources({ provider: 'turso', apiKey: 'x' })
+  await assert.rejects(discover, /^CloudApiError: Turso rejected/)
+  await assert.rejects(discover, /Invalid or revoked API key/)
 })
