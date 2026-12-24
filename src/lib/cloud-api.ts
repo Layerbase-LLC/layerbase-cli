@@ -501,6 +501,28 @@ async function keyFetch(path: string, init?: RequestInit): Promise<Response> {
   }
 }
 
+// For the migration calls, where the source can refuse its own credentials too.
+// A rejected Layerbase key always has a code; without one, the 401 is about the
+// source (a wrong Turso token), and the server's text says so.
+async function migrationFetch(
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  try {
+    return await keyFetch(path, init)
+  } catch (error) {
+    if (
+      error instanceof CloudApiError &&
+      error.info.status === 401 &&
+      !error.info.code &&
+      typeof error.info.body?.error === 'string'
+    ) {
+      error.info.message = error.message = error.info.body.error
+    }
+    throw error
+  }
+}
+
 // Per-database /v1 paths: `/v1/databases/<uuid>` and everything under it.
 const DATABASE_PATH =
   /^\/v1\/databases\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[/?]|$)/i
@@ -1201,7 +1223,7 @@ export async function migratePreflight(options: {
   targetId: string
   connectionString: string
 }): Promise<MigratePreflightResult> {
-  const response = await keyFetch(
+  const response = await migrationFetch(
     `/v1/databases/${encodeURIComponent(options.targetId)}/migrate-preflight`,
     {
       method: 'POST',
@@ -1248,7 +1270,7 @@ export async function discoverSources(options: {
     apiKey: options.apiKey,
   }
   if (options.apiKeyId) body.apiKeyId = options.apiKeyId
-  const response = await keyFetch('/v1/migrations/discover', {
+  const response = await migrationFetch('/v1/migrations/discover', {
     method: 'POST',
     body: JSON.stringify(body),
   })
@@ -1272,7 +1294,7 @@ export async function migrateFromSource(options: {
   targetId: string
   body: Record<string, unknown>
 }): Promise<MigrationStartResult> {
-  const response = await keyFetch(
+  const response = await migrationFetch(
     `/v1/databases/${encodeURIComponent(options.targetId)}/migrate-from-source`,
     { method: 'POST', body: JSON.stringify(options.body) },
   )

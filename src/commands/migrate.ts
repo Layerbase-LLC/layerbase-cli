@@ -1,5 +1,8 @@
+import { resolve } from 'node:path'
 import {
+  createDatabase,
   discoverSources,
+  getConnectionInfo,
   getMigrationRun,
   listDatabases,
   migrateFromSource,
@@ -9,6 +12,20 @@ import {
 } from '@/lib/cloud-api'
 import type { DiscoveredSource, MigrationRun } from '@/lib/cloud-api'
 import {
+  dashboardUrl,
+  RUNNING_TIMEOUT_MS,
+  waitForRunning,
+} from '@/lib/cloud-provision'
+import { createWithCapacityConsent } from '@/lib/capacity-risk'
+import { askCapacityRisk } from '@/ui/capacity-risk-prompt'
+import { sanitizeDatabaseName } from '@/lib/promote-source'
+import {
+  isUnignoredByGit,
+  libsqlEnvRefusal,
+  writeLibsqlEnv,
+  type LibsqlEnvWrite,
+} from '@/lib/libsql-env'
+import {
   getCatalogSource,
   catalogSourceIds,
   type CatalogSource,
@@ -16,7 +33,7 @@ import {
 import { redactSecrets } from '@/lib/redact'
 import { promptLine, selectFromList } from '@/lib/select'
 import { confirm } from '@/lib/confirm'
-import { reportError, writeJson } from '@/lib/cli-output'
+import { forOutput, reportError, writeJson } from '@/lib/cli-output'
 import type { CommandFlags } from '@/ui/app'
 
 // Resolved credentials for a source. NEVER logged or included in --json output.
@@ -41,6 +58,7 @@ function secretValues(creds: Credentials): string[] {
 function usage(): void {
   process.stderr.write(
     'Usage: layerbase migrate --source <id> --target <db-id-or-name> [creds] [--yes] [--json]\n' +
+      '       layerbase migrate --source turso --create <name> [creds] [--write-env] [--yes]\n' +
       `Sources: ${catalogSourceIds().join(', ')}\n`,
   )
 }
@@ -189,7 +207,38 @@ async function pickDiscoveredSource(options: {
   return undefined
 }
 
-// `layerbase migrate --source <id> --target <db> [creds] [--yes] [--json]`
+// The importers finish with `completed` even when the copy does not match the
+// source, and say so only in the report. These are the two summary lines the
+// libSQL importers write (layerbase-cloud migration-providers turso.ts and
+// cloudflare-d1.ts); keep them in step.
+export type CopyProblem = 'source-changed' | 'row-count-mismatch'
+
+export function copyProblem(report: string | null): CopyProblem | null {
+  if (!report) return null
+  if (/table\(s\) were written to DURING the import/.test(report))
+    return 'source-changed'
+  if (/table\(s\) had a row-count mismatch/.test(report))
+    return 'row-count-mismatch'
+  return null
+}
+
+function copyProblemMessage(options: {
+  problem: CopyProblem
+  createdName: string | null
+}): string {
+  const { problem, createdName } = options
+  const what =
+    problem === 'source-changed'
+      ? 'The source was written to during the import, so this copy is not complete. Pause writes to the source and run the import again.'
+      : 'Row counts do not match the source, so this copy is not complete. Run the import again.'
+  // The importer only loads an empty database, so a retry needs a new one.
+  return createdName
+    ? `${what} Remove this copy first with: layerbase cloud delete ${createdName} --yes`
+    : `${what} It needs an empty database.`
+}
+
+// `layerbase migrate --source <id> (--target <db> | --create <name>) [creds]
+//  [--write-env] [--yes] [--json]`
 export async function runMigrate(options: {
   flags: CommandFlags
 }): Promise<number> {
@@ -221,12 +270,39 @@ export async function runMigrate(options: {
 
   // 2. Resolve the target database (id or name).
   const targetRef = flags.target
-  if (!targetRef) {
+  if (targetRef && flags.create) {
     process.stderr.write(
-      'Missing --target. Pass a cloud database id or name (see `layerbase cloud ls`).\n',
+      'Pass --target for an existing database or --create for a new one, not both.\n',
     )
     return 1
   }
+  if (!targetRef && !flags.create) {
+    process.stderr.write(
+      'Missing --target. Pass a cloud database id or name (see `layerbase cloud ls`)' +
+        `${landsOnLibsql(source) ? ', or --create <name> to make a new one' : ''}.\n`,
+    )
+    return 1
+  }
+  if (flags.create && !landsOnLibsql(source)) {
+    process.stderr.write(
+      `--create is not available for "${source.id}" yet. Create the database with ` +
+        '`layerbase cloud create`, then pass it as --target.\n',
+    )
+    return 1
+  }
+  if (flags.writeEnv && !landsOnLibsql(source)) {
+    process.stderr.write(
+      `--write-env is not available for "${source.id}" yet. Copy the connection ` +
+        'string with `layerbase cloud connection-string <db>`.\n',
+    )
+    return 1
+  }
+  const envRefusal = flags.writeEnv ? libsqlEnvRefusal(process.cwd()) : null
+  if (envRefusal) {
+    process.stderr.write(`--write-env: ${envRefusal}. Nothing was created.\n`)
+    return 1
+  }
+  const createName = flags.create ? sanitizeDatabaseName(flags.create) : null
 
   // 3. Collect credentials.
   const { creds, missing } = await resolveCredentials({
@@ -243,10 +319,15 @@ export async function runMigrate(options: {
   }
   const secrets = secretValues(creds)
 
+  // Set once --create has made a database, so a later failure can name it.
+  let createdName: string | null = null
+
   try {
-    const targetId = await resolveDatabaseId(targetRef)
+    let targetId = targetRef ? await resolveDatabaseId(targetRef) : ''
     // Best-effort lookup for a friendlier confirmation line; never fatal.
-    const target = (await listDatabases()).find((d) => d.id === targetId)
+    const target = targetId
+      ? (await listDatabases()).find((d) => d.id === targetId)
+      : undefined
 
     let body: Record<string, unknown>
     let sourceLabel = source.label
@@ -307,13 +388,19 @@ export async function runMigrate(options: {
     }
 
     // 4. Show what will happen and confirm (unless --yes / --json non-TTY).
-    const targetName = target ? `${target.name} (${target.engine})` : targetId
+    const targetName = createName
+      ? `a new cloud libsql database named "${createName}"`
+      : target
+        ? `${target.name} (${target.engine})`
+        : targetId
     const sizeLine =
       sizeBytes != null ? ` Source size: ~${formatBytes(sizeBytes)}.` : ''
     if (!json) {
       process.stdout.write(
         `Migrate ${sourceLabel}\n  into ${targetName}.${sizeLine}\n` +
-          '  This imports into the target and may overwrite existing data.\n',
+          (createName
+            ? '  Pause writes to the source first: this is a copy, not a sync.\n'
+            : '  This imports into the target and may overwrite existing data.\n'),
       )
     }
     if (!flags.yes) {
@@ -331,7 +418,46 @@ export async function runMigrate(options: {
       }
     }
 
-    // 5. Kick off + poll.
+    // 5. Create the target. The source credentials were already checked by the
+    // discovery above, so a typo never leaves an empty database behind.
+    if (createName) {
+      if (!json) process.stdout.write(`Creating "${createName}"...\n`)
+      const created = await createWithCapacityConsent({
+        create: (acknowledgeCapacityRisk) =>
+          createDatabase({
+            name: createName,
+            engine: 'libsql',
+            server: flags.server,
+            source: { via: 'migrate', kind: source.id },
+            acknowledgeCapacityRisk,
+          }),
+        acceptFlag: flags.acceptCapacityRisk ?? false,
+        interactive,
+        ask: askCapacityRisk,
+        warn: (text) => process.stderr.write(`${text}\n`),
+      })
+      targetId = created.id
+      createdName = created.name
+      if (created.status !== 'running') {
+        const status = await waitForRunning(created.id)
+        if (status !== 'running') {
+          // This message says what to do with the database, so it must not get
+          // the note about removing it as well.
+          createdName = null
+          throw new Error(
+            `"${created.name}" is still ${status} after ${RUNNING_TIMEOUT_MS / 1000}s. ` +
+              'It exists and is empty. When `layerbase cloud ls` shows it ' +
+              `running, finish with: layerbase migrate --source ${source.id} --target ${created.name}` +
+              (flags.sourceDb
+                ? ` --source-db ${shellQuote(flags.sourceDb)}`
+                : '') +
+              (flags.writeEnv ? ' --write-env' : ''),
+          )
+        }
+      }
+    }
+
+    // 6. Kick off + poll.
     const start = await migrateFromSource({ targetId, body })
     if (!json) {
       process.stdout.write(`Started migration run ${start.runId}.\n`)
@@ -344,7 +470,9 @@ export async function runMigrate(options: {
     })
 
     if (run.status === 'failed') {
-      const message = redactSecrets(run.error ?? 'Migration failed.', secrets)
+      const message =
+        redactSecrets(run.error ?? 'Migration failed.', secrets) +
+        leftoverNote(createdName)
       if (json) {
         writeJson({
           ok: false,
@@ -358,16 +486,95 @@ export async function runMigrate(options: {
       return 1
     }
 
+    const report = run.report ? redactSecrets(run.report, secrets) : null
+    const problem = copyProblem(run.report)
+    if (problem) {
+      const message = copyProblemMessage({ problem, createdName })
+      if (json) {
+        writeJson({
+          ok: false,
+          runId: run.id,
+          status: run.status,
+          databaseId: run.databaseId,
+          problem,
+          error: message,
+          report,
+        })
+      } else {
+        process.stderr.write(`${message}\n`)
+      }
+      return 1
+    }
+
+    // 7. Hand over the new connection. The data is in at this point, so nothing
+    // below may turn the run into a failure.
+    let url: string | null = null
+    let env: LibsqlEnvWrite | null = null
+    let envError: string | null = null
+    if (createdName || flags.writeEnv) {
+      try {
+        const info = await getConnectionInfo(targetId)
+        url = info.uri ?? null
+        if (flags.writeEnv) {
+          if (!info.uri || !info.password) {
+            throw new Error('the cloud returned no URL or token')
+          }
+          env = writeLibsqlEnv({
+            directory: process.cwd(),
+            url: info.uri,
+            token: info.password,
+          })
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        if (flags.writeEnv) envError = reason
+      }
+    }
+    if (env && isUnignoredByGit(resolve(process.cwd(), env.path))) {
+      process.stderr.write(
+        `Warning: git does not ignore ./${env.path}, and it now holds a live token. Add it to .gitignore.\n`,
+      )
+    }
+    // The importers list what they could not carry (full-text search contents,
+    // a view that failed) under this heading.
+    const needsReview = report?.includes('Review manually:') ?? false
+    const dashboard = await dashboardUrl(targetId)
+
     if (json) {
       writeJson({
         ok: true,
         runId: run.id,
         status: run.status,
         databaseId: run.databaseId,
-        report: run.report ? redactSecrets(run.report, secrets) : null,
+        report,
+        needsReview,
+        ...(createdName ? { created: createdName, url } : {}),
+        ...(flags.writeEnv ? { env: env ?? { error: envError } } : {}),
       })
-    } else {
-      process.stdout.write(`Migration complete (run ${run.id}).\n`)
+      return 0
+    }
+
+    process.stdout.write(`Migration complete (run ${run.id}).\n`)
+    if (needsReview) {
+      process.stdout.write(
+        'Some items need a manual step before you switch over: see "Review manually" above.\n',
+      )
+    }
+    if (url) process.stdout.write(`\nURL: ${forOutput(url)}\n`)
+    if (createdName || envError) {
+      process.stdout.write(`Dashboard: ${dashboard}\n`)
+    }
+    if (env) {
+      process.stdout.write(
+        `Wrote ${env.urlKey} and ${env.tokenKey} to ./${env.path}. ` +
+          'Set the same two on your host, then redeploy.\n',
+      )
+    } else if (envError) {
+      process.stderr.write(
+        `Skipped --write-env: ${redactSecrets(envError, secrets)}. Copy the URL and token from the dashboard.\n`,
+      )
+    } else if (createdName) {
+      process.stdout.write('Copy the auth token from the dashboard.\n')
     }
     return 0
   } catch (error) {
@@ -377,8 +584,32 @@ export async function runMigrate(options: {
     } else if (error instanceof Error) {
       error.message = redactSecrets(error.message, secrets)
     }
+    if (createdName && error instanceof Error) {
+      const note = leftoverNote(createdName)
+      if (error instanceof CloudApiError) error.info.message += note
+      else error.message += note
+    }
     return reportError(error, json)
   }
+}
+
+// Never delete the database behind the user's back: name it and say how.
+function leftoverNote(createdName: string | null): string {
+  return createdName
+    ? `\nThe cloud database "${createdName}" was created and may hold part of the data. ` +
+        `Remove it with: layerbase cloud delete ${createdName} --yes`
+    : ''
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+function landsOnLibsql(source: CatalogSource): boolean {
+  return (
+    source.kind === 'api-key' &&
+    source.targetEngines.every((engine) => engine === 'libsql')
+  )
 }
 
 function formatBytes(bytes: number): string {

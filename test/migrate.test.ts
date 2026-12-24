@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   MIGRATION_CATALOG,
   catalogSourceIds,
@@ -7,6 +11,12 @@ import {
   type MigrateEngine,
 } from '@/lib/migration-catalog'
 import { redactSecrets } from '@/lib/redact'
+import { copyProblem } from '@/commands/migrate'
+import {
+  libsqlEnvRefusal,
+  pickLibsqlEnvNames,
+  writeLibsqlEnv,
+} from '@/lib/libsql-env'
 
 // ─── Catalog integrity ──────────────────────────────────────────────────────
 
@@ -247,4 +257,84 @@ test('redactSecrets: masks redis, libsql and bearer tokens', () => {
 test('redactSecrets: ignores empty/short secrets so real text survives', () => {
   const out = redactSecrets('all good here', ['', '  ', 'ab'])
   assert.equal(out, 'all good here')
+})
+
+// ─── A finished run whose copy does not match the source ────────────────────
+
+test('copyProblem: reads the importer summary lines, changed source first', () => {
+  const clean =
+    'Migrated 2 table(s).\nRow counts verified: every table matches the source.\n' +
+    'No table changed size while it was being read, so nothing was written to Turso during the import.'
+  assert.equal(copyProblem(clean), null)
+  assert.equal(copyProblem(null), null)
+  assert.equal(
+    copyProblem('1 table(s) had a row-count mismatch (see below).'),
+    'row-count-mismatch',
+  )
+  assert.equal(
+    copyProblem(
+      '1 table(s) had a row-count mismatch (see below).\n' +
+        '1 table(s) were written to DURING the import (see below), so this copy is not a point-in-time snapshot.',
+    ),
+    'source-changed',
+  )
+})
+
+// ─── Env names for a cloud libSQL database ──────────────────────────────────
+
+test('pickLibsqlEnvNames: the first env file with a name decides', () => {
+  const cases: [string[][], string, string][] = [
+    [[], 'LIBSQL_URL', 'LIBSQL_AUTH_TOKEN'],
+    [
+      [['TURSO_CONNECTION_URL', 'TURSO_AUTH_TOKEN']],
+      'TURSO_CONNECTION_URL',
+      'TURSO_AUTH_TOKEN',
+    ],
+    // A local file: database defines no token.
+    [[['TURSO_DATABASE_URL']], 'TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'],
+    // Sample names in a later file do not beat the ones production reads.
+    [
+      [
+        ['LIBSQL_URL', 'LIBSQL_AUTH_TOKEN'],
+        ['TURSO_DATABASE_URL', 'TURSO_AUTH_TOKEN'],
+      ],
+      'LIBSQL_URL',
+      'LIBSQL_AUTH_TOKEN',
+    ],
+    // The URL and the token live in different files.
+    [[['TURSO_AUTH_TOKEN'], ['TURSO_URL']], 'TURSO_URL', 'TURSO_AUTH_TOKEN'],
+  ]
+  for (const [files, urlKey, tokenKey] of cases) {
+    assert.deepEqual(pickLibsqlEnvNames(files.map((keys) => new Set(keys))), {
+      urlKey,
+      tokenKey,
+    })
+  }
+})
+
+test('writeLibsqlEnv: never writes a token into a file git tracks', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'layerbase-env-test-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    assert.equal(spawnSync('git', args, { cwd: directory }).status, 0)
+  const file = join(directory, '.env.production.local')
+  const write = () =>
+    writeLibsqlEnv({ directory, url: 'https://x', token: 't' })
+  writeFileSync(file, 'A=1\n')
+  writeFileSync(join(directory, '.gitignore'), '.env*\n')
+  git('init', '-q')
+  git('add', '-f', '.env.production.local')
+  assert.throws(write, /git rm --cached/)
+  assert.equal(readFileSync(file, 'utf8'), 'A=1\n')
+
+  git('rm', '-q', '--cached', '.env.production.local')
+  assert.equal(libsqlEnvRefusal(directory), null)
+  write()
+  assert.match(readFileSync(file, 'utf8'), /LIBSQL_URL/)
+
+  // git cannot read this repository, so it cannot say what is tracked.
+  rmSync(join(directory, '.git'), { recursive: true })
+  assert.equal(libsqlEnvRefusal(directory), null)
+  writeFileSync(join(directory, '.git'), 'broken')
+  assert.throws(write, /git could not say/)
 })

@@ -163,6 +163,21 @@ const MIGRATE_HELP = `
   layerbase migrate - import an external database INTO a cloud database
 
     layerbase migrate --source <id> --target <db-id-or-name> [creds] [--yes] [--json]
+    layerbase migrate --source turso --create <name> [creds] [--write-env] [--yes]
+
+  Create the target in the same command (turso and cloudflare-d1)
+    --create <name>  check the source first, then create a cloud libSQL database
+                     and import into it. Replaces --target
+    --write-env      write the new URL and token to ./.env.production.local when
+                     the target is libSQL. Keeps the names your app already uses
+                     (TURSO_DATABASE_URL, TURSO_AUTH_TOKEN), else LIBSQL_URL and
+                     LIBSQL_AUTH_TOKEN. Your local .env is not changed
+    --server <s>, --accept-capacity-risk  as for "layerbase promote"
+
+  Pause writes to the source first: this is a copy, not a sync. If a row count
+  changed while it ran, the command says so, exits 1 and does not write the env
+  file. It compares row counts only, so it cannot tell when existing rows were
+  edited during the copy.
 
   Sources and their credential flags
     Connection-string sources (paste one URL with --connection-string, alias --url):
@@ -456,6 +471,8 @@ const cli = meow(UNIFIED_HELP, {
     name: { type: 'string' },
     writeEnv: { type: 'boolean', default: false },
     sourceDb: { type: 'string' },
+    // migrate-only: create the target under this name.
+    create: { type: 'string' },
     connectionString: { type: 'string' },
     sourceKey: { type: 'string' },
     sourceId: { type: 'string' },

@@ -1,18 +1,33 @@
 import { afterEach, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync as Database } from 'node:sqlite'
 import { detectSnapshotTools, snapshotDatabaseFile } from '@/lib/file-snapshot'
 import { localDatabaseFile } from '@/lib/promote-source'
+
+// Missing on Node 20, which the CLI supports.
+const sqlite = await import('node:sqlite').catch(() => null)
+const noSqlite = !sqlite && 'this Node has no node:sqlite'
+
+function openDatabase(path: string): Database {
+  assert.ok(sqlite)
+  return new sqlite.DatabaseSync(path)
+}
 
 const NO_TOOLS = { node: null, sqlite3: null }
 
 let dir: string
 let out: string
-let open: DatabaseSync[] = []
+let open: Database[] = []
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'layerbase-snapshot-test-'))
@@ -30,7 +45,7 @@ afterEach(() => {
 // A database an app still has open, with 100 committed rows only in the -wal.
 function liveWalDatabase(): string {
   const path = join(dir, 'app.db')
-  const db = new DatabaseSync(path)
+  const db = openDatabase(path)
   open.push(db)
   db.exec('PRAGMA journal_mode = WAL; CREATE TABLE t (id INTEGER PRIMARY KEY)')
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
@@ -41,7 +56,7 @@ function liveWalDatabase(): string {
 }
 
 function countRows(path: string): unknown {
-  const db = new DatabaseSync(path)
+  const db = openDatabase(path)
   try {
     return db.prepare('SELECT count(*) AS n FROM t').get()?.n
   } finally {
@@ -51,11 +66,14 @@ function countRows(path: string): unknown {
 
 for (const name of ['node', 'sqlite3'] as const) {
   const missing =
-    name === 'sqlite3' && spawnSync('sqlite3', ['--version']).status !== 0
+    name === 'sqlite3'
+      ? spawnSync('sqlite3', ['--version']).status !== 0 &&
+        'sqlite3 is not installed'
+      : !detectSnapshotTools().node && 'this Node has no sqlite.backup'
   test(
     `${name} snapshot includes rows still in the WAL`,
     {
-      skip: missing && 'sqlite3 is not installed',
+      skip: noSqlite || missing,
     },
     async () => {
       const path = liveWalDatabase()
@@ -72,33 +90,71 @@ for (const name of ['node', 'sqlite3'] as const) {
   )
 }
 
-test('refuses an incomplete SQLite file when no snapshot can be made', async () => {
-  const path = liveWalDatabase()
-  await assert.rejects(
-    snapshotDatabaseFile({
+test(
+  'refuses an incomplete SQLite file when no snapshot can be made',
+  { skip: noSqlite },
+  async () => {
+    const path = liveWalDatabase()
+    await assert.rejects(
+      snapshotDatabaseFile({
+        path,
+        engine: 'sqlite',
+        outputDir: out,
+        tools: NO_TOOLS,
+      }),
+      /could lose data/,
+    )
+  },
+)
+
+test(
+  'uploads a private copy when the file is complete and no snapshot can be made',
+  { skip: noSqlite },
+  async () => {
+    const path = join(dir, 'plain.db')
+    const db = openDatabase(path)
+    db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)')
+    db.close()
+    const copy = await snapshotDatabaseFile({
       path,
       engine: 'sqlite',
       outputDir: out,
       tools: NO_TOOLS,
-    }),
-    /could lose data/,
-  )
-})
+    })
+    assert.notEqual(copy, path)
+    assert.equal(countRows(copy), 0)
+  },
+)
 
-test('uploads a private copy when the file is complete and no snapshot can be made', async () => {
-  const path = join(dir, 'plain.db')
-  const db = new DatabaseSync(path)
-  db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)')
-  db.close()
-  const copy = await snapshotDatabaseFile({
-    path,
-    engine: 'sqlite',
-    outputDir: out,
-    tools: NO_TOOLS,
-  })
-  assert.notEqual(copy, path)
-  assert.equal(countRows(copy), 0)
-})
+// Every journal mode here changes the main file directly, so the journal says
+// whether that file is complete.
+for (const [state, sql, complete] of [
+  ['a finished PERSIST journal', '', true],
+  ['an unfinished transaction', 'PRAGMA cache_size = 5; BEGIN;', false],
+] as const) {
+  test(
+    `${complete ? 'accepts' : 'refuses'} ${state} when no snapshot can be made`,
+    { skip: noSqlite },
+    async () => {
+      const path = join(dir, 'journal.db')
+      const db = openDatabase(path)
+      open.push(db)
+      db.exec(
+        `PRAGMA journal_mode = PERSIST; CREATE TABLE t (x); INSERT INTO t VALUES (1); ${sql}
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO t SELECT hex(randomblob(200)) FROM n`,
+      )
+      assert.ok(statSync(`${path}-journal`).size > 0)
+      const snapshot = snapshotDatabaseFile({
+        path,
+        engine: 'sqlite',
+        outputDir: out,
+        tools: NO_TOOLS,
+      })
+      if (complete) assert.equal(countRows(await snapshot), 2001)
+      else await assert.rejects(snapshot, /could lose data/)
+    },
+  )
+}
 
 test('refuses a DuckDB file with a write-ahead log beside it', async () => {
   const path = join(dir, 'a.duckdb')

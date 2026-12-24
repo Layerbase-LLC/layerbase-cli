@@ -5,12 +5,15 @@ import {
   CloudApiError,
   createDatabase,
   getConnectionInfo,
-  listDatabases,
   listEngines,
   resolveApiKey,
-  webAppBaseUrl,
 } from '@/lib/cloud-api'
 import type { CreateDatabaseResult, CreateSource } from '@/lib/cloud-api'
+import {
+  dashboardUrl,
+  RUNNING_TIMEOUT_MS,
+  waitForRunning,
+} from '@/lib/cloud-provision'
 import { captureSpindb, parseLastJson } from '@/lib/run-spindb'
 import { confirm, decideConfirmation } from '@/lib/confirm'
 import { createWithCapacityConsent } from '@/lib/capacity-risk'
@@ -44,12 +47,6 @@ import type { CommandFlags } from '@/ui/app'
 // get plain free-tier rules, nothing special).
 const WHAT_HAPPENS_NEXT =
   'Free tier: it sleeps after an hour idle and wakes on your next connection.'
-
-// Some engines provision asynchronously, so the create response can come back
-// while the database is still `provisioning`. Import refuses in that state, so
-// poll briefly before uploading.
-const RUNNING_TIMEOUT_MS = 90_000
-const RUNNING_INTERVAL_MS = 1_500
 
 async function listSpindbInstances(): Promise<SpindbInstance[]> {
   // --no-scan: without it spindb scans the cwd for stray database files and can
@@ -238,18 +235,6 @@ async function createWithVersion(options: {
   }
 }
 
-async function waitForRunning(id: string): Promise<string> {
-  const deadline = Date.now() + RUNNING_TIMEOUT_MS
-  let status = 'provisioning'
-  while (Date.now() < deadline) {
-    const match = (await listDatabases()).find((db) => db.id === id)
-    status = match?.status ?? status
-    if (status === 'running') return status
-    await new Promise((r) => setTimeout(r, RUNNING_INTERVAL_MS))
-  }
-  return status
-}
-
 async function resolveConnectionString(
   created: CreateDatabaseResult,
 ): Promise<string | undefined> {
@@ -260,14 +245,6 @@ async function resolveConnectionString(
   } catch {
     return undefined
   }
-}
-
-// The link must point at the host the database was actually created on, so the
-// base is resolved the same way the cloud client resolves it (--api-url flag >
-// the logged-in host > LAYERBASE_API_URL / the default).
-async function dashboardUrl(id: string): Promise<string> {
-  const base = await webAppBaseUrl()
-  return new URL(`/cloud/${encodeURIComponent(id)}`, base).toString()
 }
 
 // `layerbase promote <source> [--from pglite] [--target pgsqlite] [--name db]

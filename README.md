@@ -156,6 +156,7 @@ Along with `lbase repo init`, layerbase handles the following commands directly.
 | `lbase mysql <db>` | Connect to a cloud MySQL / MariaDB database. |
 | `lbase promote <file-or-container>` | Create a cloud database from a local file or spindb container, data included (`--server <s>`, see [Choosing a server](#choosing-a-server)). |
 | `lbase migrate --source <id> --target <db>` | Migrate an external database into a cloud database. |
+| `lbase migrate --source turso --create <name>` | Create a cloud libSQL database and move a Turso database into it. |
 | `lbase import <dumpfile> --target <db>` | Import a dump file into a cloud database. |
 | `lbase agent init [--global]` | Install the Layerbase skill for AI coding agents. |
 | `lbase alias` | Set up the short `lb` command (only if it is free). |
@@ -384,8 +385,7 @@ local container names never leave your machine.
 
 ## Migrations and imports
 
-`lbase migrate` imports an external database **into an existing cloud database**,
-and `lbase import` restores a whole-database dump file. Both are headless (need
+`lbase migrate` imports an external database **into a cloud database**, and `lbase import` restores a whole-database dump file. Both are headless (need
 an API key), support `--json`, and never write credentials to stdout, stderr, or
 JSON output. Run `lbase migrate --help` for the full per-source flag list.
 
@@ -407,6 +407,28 @@ lbase migrate --source cloudflare-d1 --target my-libsql \
 # Whole-database dump import:
 lbase import ./backup.dump --target my-db --yes
 ```
+
+### Leave Turso in one command
+
+```bash
+lbase migrate --source turso --create my-app --write-env
+```
+
+It asks for your Turso database URL and token and checks them, creates a cloud
+libSQL database, copies your schema and data, compares row counts, and writes
+the new URL and token to `.env.production.local`. The names your app already
+uses (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`) are kept, so an app on
+`@libsql/client` needs no code change; without them it writes `LIBSQL_URL` and
+`LIBSQL_AUTH_TOKEN`. Your local `.env` is not changed.
+
+Pause writes to Turso first: this is a copy, not a sync. If a row count changed
+during the copy, the command says so, exits `1` and writes no env file. It
+compares row counts only, so it cannot tell when existing rows were edited
+during the copy.
+
+Then set the same two values on your host and redeploy. `--create` and
+`--write-env` also work with `--source cloudflare-d1`. `--write-env` refuses
+before it creates anything when git tracks `.env.production.local`.
 
 Connection-string sources (paste one URL with `--connection-string`, alias
 `--url`): `postgres`, `mysql`, `mariadb`, `redis`, `valkey`, `vercel-kv`,
@@ -433,7 +455,7 @@ source on the default `caching_sha2_password` auth cannot be read by the MariaDB
 dump tools, so use `--source mysql` for those rather than `--source mariadb`.
 
 `--json` on `migrate` prints **one** final result object (no interim progress
-lines): `{ ok, runId, status, databaseId, report }` on success or
+lines): `{ ok, runId, status, databaseId, report, needsReview }` on success or
 `{ ok: false, runId, status, error }` on failure; without `--json`, status and
 progress stream while the migration run polls. `--yes` (`-y`) confirms
 non-interactively; a migration or import may overwrite the target's data, so a
