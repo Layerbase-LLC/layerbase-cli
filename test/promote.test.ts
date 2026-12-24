@@ -8,6 +8,7 @@ import {
   deriveDatabaseName,
   isDuckdbHeader,
   isSqliteHeader,
+  localDatabaseFile,
   mapTargetEngine,
   parseSqliteTarget,
   sanitizeDatabaseName,
@@ -195,22 +196,16 @@ test('detect: an unknown --from value is refused', () => {
 // ─── Target mapping ─────────────────────────────────────────────────────────
 
 function targetFor(source: Parameters<typeof mapTargetEngine>[0]['source']) {
-  return mapTargetEngine({ source, sqliteTarget: 'pgsqlite' })
+  return mapTargetEngine({ source, sqliteTarget: 'libsql' })
 }
 
-test('target: a SQLite file defaults to the pgsqlite-backed sqlite engine', () => {
-  const result = targetFor({ kind: 'sqlite', path: './app.db' })
-  assert.deepEqual(result, { ok: true, engine: 'sqlite' })
-})
-
-test('target: --target libsql is refused before anything is created', () => {
-  const result = mapTargetEngine({
-    source: { kind: 'sqlite', path: './app.db' },
-    sqliteTarget: 'libsql',
+test('target: a SQLite file goes to libSQL, or to pgsqlite when asked', () => {
+  const source = { kind: 'sqlite', path: './app.db' } as const
+  assert.deepEqual(targetFor(source), { ok: true, engine: 'libsql' })
+  assert.deepEqual(mapTargetEngine({ source, sqliteTarget: 'pgsqlite' }), {
+    ok: true,
+    engine: 'sqlite',
   })
-  assert.equal(result.ok, false)
-  assert.match(!result.ok ? result.error : '', /not supported yet/)
-  assert.match(!result.ok ? result.error : '', /--target pgsqlite/)
 })
 
 test('target: DuckDB maps to DuckDB and SQL dumps map to PostgreSQL', () => {
@@ -237,15 +232,12 @@ test('target: a spindb container maps to the same cloud engine', () => {
 
 test('target: a spindb SQLite container follows the same sqlite target rule', () => {
   const instance = INSTANCES[2] as SpindbInstance
-  assert.deepEqual(targetFor({ kind: 'spindb', instance }), {
+  const source = { kind: 'spindb', instance } as const
+  assert.deepEqual(targetFor(source), { ok: true, engine: 'libsql' })
+  assert.deepEqual(mapTargetEngine({ source, sqliteTarget: 'pgsqlite' }), {
     ok: true,
     engine: 'sqlite',
   })
-  const libsql = mapTargetEngine({
-    source: { kind: 'spindb', instance },
-    sqliteTarget: 'libsql',
-  })
-  assert.equal(libsql.ok, false)
 })
 
 test('target: MongoDB is refused with the licensing reason and FerretDB', () => {
@@ -287,21 +279,27 @@ test('target: an engine with no restorable local dump format is refused', () => 
   assert.match(!result.ok ? result.error : '', /lbase migrate/)
 })
 
-test('target: a local libsql container hits the same libSQL refusal', () => {
-  const result = targetFor({
-    kind: 'spindb',
-    instance: INSTANCES[7] as SpindbInstance,
-  })
-  assert.equal(result.ok, false)
-  assert.match(!result.ok ? result.error : '', /libSQL/)
+test('target: a local libsql container uploads the SQLite file inside it', () => {
+  const instance = INSTANCES[7] as SpindbInstance
+  const source = { kind: 'spindb', instance } as const
+  assert.deepEqual(targetFor(source), { ok: true, engine: 'libsql' })
+  const file = localDatabaseFile(source)
+  assert.equal(file?.engine, 'sqlite')
+  assert.match(
+    file?.path ?? '',
+    /containers.libsql.edge.data.data\.db.dbs.default.data$/,
+  )
 })
 
 test('target flag: parses both values and rejects anything else', () => {
   assert.deepEqual(parseSqliteTarget(undefined), {
     ok: true,
+    target: 'libsql',
+  })
+  assert.deepEqual(parseSqliteTarget('PGSQLITE'), {
+    ok: true,
     target: 'pgsqlite',
   })
-  assert.deepEqual(parseSqliteTarget('LIBSQL'), { ok: true, target: 'libsql' })
   assert.equal(parseSqliteTarget('postgres').ok, false)
 })
 
@@ -335,38 +333,50 @@ test('name: sanitizes to a safe slug and never returns an empty name', () => {
 // ─── Source version ─────────────────────────────────────────────────────────
 
 test('version: a spindb container carries the version it is running', () => {
-  assert.equal(
-    sourceEngineVersion({
-      kind: 'spindb',
-      instance: INSTANCES[0] as SpindbInstance,
-    }),
-    '17.7.0',
-  )
+  const source = {
+    kind: 'spindb',
+    instance: INSTANCES[0] as SpindbInstance,
+  } as const
+  assert.equal(sourceEngineVersion(source, 'postgresql'), '17.7.0')
+})
+
+test('version: a SQLite version is never sent for a libSQL database', () => {
+  const source = {
+    kind: 'spindb',
+    instance: { name: 'notes', engine: 'sqlite', version: '3.51.2' },
+  } as const
+  assert.equal(sourceEngineVersion(source, 'libsql'), undefined)
 })
 
 test('version: a file source has none, and neither does a versionless container', () => {
   // Nothing to resolve against the cloud catalog, so promote keeps the cloud
   // default and stays quiet about it.
   assert.equal(
-    sourceEngineVersion({ kind: 'sqlite', path: './app.db' }),
+    sourceEngineVersion({ kind: 'sqlite', path: './app.db' }, 'libsql'),
     undefined,
   )
   assert.equal(
-    sourceEngineVersion({ kind: 'sql-dump', path: './dump.sql' }),
+    sourceEngineVersion({ kind: 'sql-dump', path: './dump.sql' }, 'postgresql'),
     undefined,
   )
   assert.equal(
-    sourceEngineVersion({
-      kind: 'spindb',
-      instance: { name: 'cache', engine: 'redis' },
-    }),
+    sourceEngineVersion(
+      {
+        kind: 'spindb',
+        instance: { name: 'cache', engine: 'redis' },
+      },
+      'redis',
+    ),
     undefined,
   )
   assert.equal(
-    sourceEngineVersion({
-      kind: 'spindb',
-      instance: { name: 'blank', engine: 'redis', version: '  ' },
-    }),
+    sourceEngineVersion(
+      {
+        kind: 'spindb',
+        instance: { name: 'blank', engine: 'redis', version: '  ' },
+      },
+      'redis',
+    ),
     undefined,
   )
 })
