@@ -81,6 +81,15 @@ export function localDatabaseFile(
   return { path, engine }
 }
 
+// The path to print for local development. A local libSQL server has its file
+// open, so an app must not use that one and it is not offered.
+export function localSqlitePath(source: PromoteSource): string | null {
+  if (source.kind === 'spindb' && source.instance.engine === 'libsql') {
+    return null
+  }
+  return localDatabaseFile(source)?.path ?? null
+}
+
 // sqld keeps an ordinary SQLite file inside its data folder. `spindb backup`
 // copies that folder, which can be torn while the server runs and is not a file
 // the cloud can load, so promote snapshots the inner file like any other.

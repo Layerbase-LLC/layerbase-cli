@@ -9,11 +9,13 @@ import {
   isDuckdbHeader,
   isSqliteHeader,
   localDatabaseFile,
+  localSqlitePath,
   mapTargetEngine,
   parseSqliteTarget,
   sanitizeDatabaseName,
   sourceEngineVersion,
 } from '@/lib/promote-source'
+import { findUpdateBeforeCreate } from '@/lib/sqlite-load-check'
 import type { FileProbe, SpindbInstance } from '@/lib/promote-source'
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
@@ -461,4 +463,82 @@ test('spawn: run-spindb never passes shell to spawn', () => {
     .filter((line) => !line.trimStart().startsWith('//'))
     .join('\n')
   assert.equal(/\bshell\s*:/.test(code), false)
+})
+
+// ─── Update check before the create ─────────────────────────────────────────
+
+const OLD = '0.82.6'
+const NEW = '0.83.0'
+
+function findOutdated(options: {
+  server?: string | null
+  databases: Array<{
+    id: string
+    status?: string
+    pool?: string | null
+    access?: string
+    version: string | null
+  }>
+}): Promise<string | null> {
+  const { databases, server = 'shared' } = options
+  return findUpdateBeforeCreate({
+    databases: databases.map(
+      ({ id, status = 'running', pool = 'shared', access }) => ({
+        ...{ id, name: id, engine: 'postgresql' },
+        ...{ status, serverPool: pool, access },
+      }),
+    ),
+    server,
+    readVersion: async (id) =>
+      databases.find((database) => database.id === id)?.version ?? null,
+  })
+}
+
+test('update check: names a database only when every running one is too old', async () => {
+  const a = { id: 'a', version: OLD }
+  assert.equal(await findOutdated({ databases: [a] }), 'a')
+  assert.equal(
+    await findOutdated({ databases: [a, { id: 'b', version: NEW }] }),
+    null,
+  )
+  assert.equal(
+    await findOutdated({ databases: [a, { id: 'b', version: null }] }),
+    null,
+  )
+})
+
+test('update check: anything it cannot be sure of lets the create go ahead', async () => {
+  const a = { id: 'a', version: OLD }
+  assert.equal(await findOutdated({ databases: [] }), null)
+  assert.equal(await findOutdated({ databases: [a], server: null }), null)
+  assert.equal(await findOutdated({ databases: [a], server: 'my-box' }), null)
+  assert.equal(
+    await findOutdated({ databases: [{ ...a, status: 'hibernated' }] }),
+    null,
+  )
+  assert.equal(await findOutdated({ databases: [{ ...a, pool: null }] }), null)
+  assert.equal(
+    await findOutdated({ databases: [{ ...a, access: 'member' }] }),
+    null,
+  )
+  assert.equal(
+    await findOutdated({
+      databases: [{ ...a, pool: 'dedicated' }],
+      server: 'my-box',
+    }),
+    'a',
+  )
+})
+
+test('snippet path: the real file, and none for a local libSQL server', () => {
+  assert.equal(
+    localSqlitePath({ kind: 'sqlite', path: './app.db' }),
+    './app.db',
+  )
+  const container = (engine: string) => ({
+    kind: 'spindb' as const,
+    instance: { name: 'x', engine, database: '/data/x.db' },
+  })
+  assert.equal(localSqlitePath(container('sqlite')), '/data/x.db')
+  assert.equal(localSqlitePath(container('libsql')), null)
 })

@@ -334,9 +334,10 @@ const db = createClient({
 Use `--target pgsqlite` when your app connects with a Postgres driver. For a
 database that is already hosted on Turso, use `lbase migrate --source turso`.
 
-If your other cloud databases have not been updated recently, promote can stop
-after creating the libSQL database and ask you to update them in the dashboard
-first. It keeps the snapshot and prints the command that loads it afterwards.
+If your other cloud databases have not been updated recently, promote asks you to
+update them in the dashboard first. It usually says so before it creates
+anything. When it can only tell afterwards, it keeps the snapshot and prints the
+command that loads it.
 
 The limit is 100 MB, checked before anything is created. Desktop-only engines (MongoDB, CockroachDB, SurrealDB) are refused with the
 licensing reason and the closest cloud alternative, and a spindb engine whose

@@ -6,7 +6,9 @@ import {
   createDatabase,
   getConnectionInfo,
   getSpindbVersion,
+  listDatabases,
   listEngines,
+  listServerOptions,
   resolveApiKey,
 } from '@/lib/cloud-api'
 import type { CreateDatabaseResult, CreateSource } from '@/lib/cloud-api'
@@ -22,6 +24,10 @@ import { askCapacityRisk } from '@/ui/capacity-risk-prompt'
 import { forOutput, reportError, writeJson } from '@/lib/cli-output'
 import { formatBytes, uploadAndImport } from '@/commands/import'
 import { snapshotDatabaseFile } from '@/lib/file-snapshot'
+import {
+  findUpdateBeforeCreate,
+  loadsSqliteFile,
+} from '@/lib/sqlite-load-check'
 import { writeEnvAssignment, type EnvWriteAction } from '@/lib/env-file'
 import {
   isUnignoredByGit,
@@ -34,6 +40,7 @@ import {
   deriveDatabaseName,
   describeSource,
   localDatabaseFile,
+  localSqlitePath,
   mapTargetEngine,
   parseSqliteTarget,
   probePath,
@@ -261,23 +268,49 @@ async function resolveConnection(
   }
 }
 
-// A new database shares its software with the ones already running in the
-// account, and that is only updated while none of them runs or when the owner
-// asks. An unreadable version is left to the import, which checks it again.
-async function assertLoadsSqliteFile(options: {
-  id: string
+function updateFirstMessage(options: {
   dashboard: string
-}): Promise<void> {
-  const version = await getSpindbVersion(options.id)
-  const parts = /^(\d+)\.(\d+)\./.exec(version ?? '')
-  // SpinDB 0.83 is the first that loads a SQLite file into libSQL.
-  if (!parts || Number(parts[1]) > 0 || Number(parts[2]) >= 83) return
-  throw new Error(
+  then: string
+}): string {
+  return (
     'Your databases need an update before one of them can load a SQLite file ' +
-      `into libSQL. Open ${options.dashboard} and update it there: that ` +
-      'restarts your databases, for 10 seconds to 2 minutes. Then load ' +
-      'the data as below. Or promote to the Postgres-wire engine instead with ' +
-      '--target pgsqlite, which needs no update.',
+    `into libSQL. Open ${options.dashboard} and update it there: that ` +
+    `restarts your databases, for 10 seconds to 2 minutes. ${options.then} ` +
+    'Or promote to the Postgres-wire engine instead with ' +
+    '--target pgsqlite, which needs no update.'
+  )
+}
+
+// Says so before the create when the databases already running show it. A
+// failed lookup never blocks the promote: assertLoadsSqliteFile checks again.
+async function assertNoUpdateNeeded(server: string | undefined): Promise<void> {
+  let outdated: string | null = null
+  try {
+    outdated = await findUpdateBeforeCreate({
+      databases: await listDatabases(),
+      server: server ?? (await listServerOptions()).defaultServer,
+      readVersion: getSpindbVersion,
+    })
+  } catch {
+    return
+  }
+  if (!outdated) return
+  throw new Error(
+    updateFirstMessage({
+      dashboard: await dashboardUrl(outdated),
+      then: 'Then run this command again. Nothing was created.',
+    }),
+  )
+}
+
+// The same check on the new database, for what could not be known before it.
+async function assertLoadsSqliteFile(id: string): Promise<void> {
+  if (loadsSqliteFile(await getSpindbVersion(id))) return
+  throw new Error(
+    updateFirstMessage({
+      dashboard: await dashboardUrl(id),
+      then: 'Then load the data as below.',
+    }),
   )
 }
 
@@ -498,6 +531,8 @@ export async function runPromote(options: {
       )
     }
 
+    if (toLibsql) await assertNoUpdateNeeded(flags.server)
+
     // 4. Work out which version the cloud will run, then create the database
     // and wait for it to be importable. The version is resolved against the
     // cloud's own offer list rather than sent raw or left blank: a local
@@ -566,10 +601,7 @@ export async function runPromote(options: {
     // 5. Import through the shipped import path.
     try {
       if (toLibsql) {
-        await assertLoadsSqliteFile({
-          id: created.id,
-          dashboard: await dashboardUrl(created.id),
-        })
+        await assertLoadsSqliteFile(created.id)
       }
       const imported = await uploadAndImport({
         filePath: dumpPath,
@@ -629,7 +661,7 @@ export async function runPromote(options: {
       }
       if (toLibsql)
         process.stdout.write(
-          `\n${libsqlNextSteps(env, source.kind === 'spindb' ? './dev.db' : source.path)}`,
+          `\n${libsqlNextSteps(env, localSqlitePath(source) ?? '<path to your SQLite file>')}`,
         )
       return 0
     } catch (error) {
