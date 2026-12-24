@@ -317,7 +317,7 @@ pglite|sqlite|duckdb|sql|spindb` forces the kind.
 | SQLite file (`.db`, `.sqlite`, `.sqlite3`) | `libsql`, or `sqlite` (SQLite storage behind the Postgres wire) with `--target pgsqlite` |
 | DuckDB file (`.duckdb`) | `duckdb` |
 | SQL dump (`.sql`), PGlite dump | `postgresql` |
-| spindb container | the same engine in the cloud (a SQLite container follows `--target`) |
+| spindb container | the same engine in the cloud (SQLite and libSQL containers follow `--target`) |
 
 A SQLite file becomes a libSQL database, which speaks the same SQL. The same
 code can then use the local file in development and the cloud in production:

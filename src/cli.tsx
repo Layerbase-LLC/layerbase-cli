@@ -258,7 +258,7 @@ const PROMOTE_HELP = `
     with the same SQL as the local file. --target pgsqlite picks SQLite storage
     behind the Postgres wire instead, for psql and Postgres drivers. DuckDB ->
     DuckDB, SQL dumps and PGlite -> PostgreSQL, a spindb container -> the same
-    engine in the cloud (a SQLite one follows --target). Desktop-only engines
+    engine in the cloud (SQLite and libSQL follow --target). Desktop-only engines
     (MongoDB, CockroachDB, SurrealDB) are refused with the licensing reason and
     the closest cloud alternative. Up to 100 MB.
 

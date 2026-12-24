@@ -305,7 +305,6 @@ export const PROMOTABLE_SPINDB_ENGINES = [
   'redis',
   'valkey',
   'sqlite',
-  'libsql',
   'duckdb',
 ]
 
@@ -342,7 +341,8 @@ export function mapTargetEngine(options: {
   const desktopOnly = DESKTOP_ONLY_REASONS[engine]
   if (desktopOnly) return { ok: false, error: desktopOnly }
 
-  if (engine === 'sqlite') return forSqlite()
+  // A local libSQL container is uploaded as the SQLite file inside it.
+  if (engine === 'sqlite' || engine === 'libsql') return forSqlite()
 
   if (!PROMOTABLE_SPINDB_ENGINES.includes(engine)) {
     return {

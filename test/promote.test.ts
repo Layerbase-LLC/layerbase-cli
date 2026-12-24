@@ -283,6 +283,10 @@ test('target: a local libsql container uploads the SQLite file inside it', () =>
   const instance = INSTANCES[7] as SpindbInstance
   const source = { kind: 'spindb', instance } as const
   assert.deepEqual(targetFor(source), { ok: true, engine: 'libsql' })
+  assert.deepEqual(mapTargetEngine({ source, sqliteTarget: 'pgsqlite' }), {
+    ok: true,
+    engine: 'sqlite',
+  })
   const file = localDatabaseFile(source)
   assert.equal(file?.engine, 'sqlite')
   assert.match(
