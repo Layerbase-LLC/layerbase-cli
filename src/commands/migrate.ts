@@ -21,6 +21,7 @@ import { askCapacityRisk } from '@/ui/capacity-risk-prompt'
 import { sanitizeDatabaseName } from '@/lib/promote-source'
 import {
   isUnignoredByGit,
+  libsqlEnvRefusal,
   writeLibsqlEnv,
   type LibsqlEnvWrite,
 } from '@/lib/libsql-env'
@@ -294,6 +295,11 @@ export async function runMigrate(options: {
       `--write-env is not available for "${source.id}" yet. Copy the connection ` +
         'string with `layerbase cloud connection-string <db>`.\n',
     )
+    return 1
+  }
+  const envRefusal = flags.writeEnv ? libsqlEnvRefusal(process.cwd()) : null
+  if (envRefusal) {
+    process.stderr.write(`--write-env: ${envRefusal}. Nothing was created.\n`)
     return 1
   }
   const createName = flags.create ? sanitizeDatabaseName(flags.create) : null

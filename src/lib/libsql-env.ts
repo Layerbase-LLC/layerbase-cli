@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, lstatSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
   activeEnvKeys,
@@ -35,33 +35,69 @@ const ENV_FILES = [
 
 export type LibsqlEnvNames = { urlKey: string; tokenKey: string }
 
-// A local `file:` database needs no token, so an app often defines only the URL
-// name. The missing half then follows the family of the one that was found.
+// `files` holds the names each env file defines, highest priority first. The
+// first file with any of them decides, so sample names in .env.example never
+// beat the ones production reads. An app can keep the URL and the token in
+// different files, or have no token yet (a local `file:` database), so a missing
+// half comes from a later file of the same family, else from its usual name.
 export function pickLibsqlEnvNames(
-  definedKeys: ReadonlySet<string>,
+  files: ReadonlySet<string>[],
 ): LibsqlEnvNames {
-  const urlKey = URL_KEYS.find((key) => definedKeys.has(key))
-  const tokenKey = TOKEN_KEYS.find((key) => definedKeys.has(key))
-  const isTurso = (urlKey ?? tokenKey)?.startsWith('TURSO_') ?? false
+  const find = (candidates: string[], from: ReadonlySet<string>[]) => {
+    for (const keys of from) {
+      const found = candidates.find((key) => keys.has(key))
+      if (found) return found
+    }
+    return undefined
+  }
+  const first = files.find((keys) => find([...URL_KEYS, ...TOKEN_KEYS], [keys]))
+  const own = first ? [first] : []
+  const urlKey = find(URL_KEYS, own)
+  const tokenKey = find(TOKEN_KEYS, own)
+  const family = (urlKey ?? tokenKey)?.startsWith('TURSO_')
+    ? 'TURSO_'
+    : 'LIBSQL_'
+  const inFamily = (key: string) => key.startsWith(family)
   return {
-    urlKey: urlKey ?? (isTurso ? 'TURSO_DATABASE_URL' : 'LIBSQL_URL'),
-    tokenKey: tokenKey ?? (isTurso ? 'TURSO_AUTH_TOKEN' : 'LIBSQL_AUTH_TOKEN'),
+    urlKey:
+      urlKey ??
+      find(URL_KEYS.filter(inFamily), files) ??
+      (family === 'TURSO_' ? 'TURSO_DATABASE_URL' : 'LIBSQL_URL'),
+    tokenKey:
+      tokenKey ??
+      find(TOKEN_KEYS.filter(inFamily), files) ??
+      `${family}AUTH_TOKEN`,
   }
 }
 
-function definedEnvKeys(directory: string): Set<string> {
-  const keys = new Set<string>()
-  for (const file of ENV_FILES) {
-    let contents: string | null
+function definedEnvKeys(directory: string): Set<string>[] {
+  return ENV_FILES.map((file) => {
     try {
-      contents = readEnvFile(join(directory, file))
+      return new Set(activeEnvKeys(readEnvFile(join(directory, file)) ?? ''))
     } catch {
       // Unreadable: it only costs us a name hint.
-      continue
+      return new Set<string>()
     }
-    for (const key of activeEnvKeys(contents ?? '')) keys.add(key)
+  })
+}
+
+// Why the env file must not be written, or null. `migrate` also asks before it
+// creates anything, so nobody waits for a copy to learn this.
+export function libsqlEnvRefusal(directory: string): string | null {
+  const filePath = join(directory, LIBSQL_ENV_FILE)
+  // A link to .env would put production values into local development.
+  if (lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    return `${LIBSQL_ENV_FILE} is a symbolic link`
   }
-  return keys
+  // .gitignore does not apply to a tracked file, so the next `git commit -a`
+  // would publish the token.
+  if (isTrackedByGit(filePath)) {
+    return (
+      `git tracks ${LIBSQL_ENV_FILE}, so a commit could publish the token. ` +
+      `Run \`git rm --cached ${LIBSQL_ENV_FILE}\` and add it to .gitignore first`
+    )
+  }
+  return null
 }
 
 export type LibsqlEnvWrite = LibsqlEnvNames & {
@@ -78,14 +114,11 @@ export function writeLibsqlEnv(options: {
   const { directory, url, token } = options
   const names = pickLibsqlEnvNames(definedEnvKeys(directory))
   const filePath = join(directory, LIBSQL_ENV_FILE)
-  // A link to .env would put production values into local development.
-  const existing = lstatSync(filePath, { throwIfNoEntry: false })
-  if (existing?.isSymbolicLink()) {
-    throw new Error(`${LIBSQL_ENV_FILE} is a symbolic link`)
-  }
+  const refusal = libsqlEnvRefusal(directory)
+  if (refusal) throw new Error(refusal)
   // A new file is created private. One that is already there may be readable by
   // every user of the machine, and it is about to hold a token.
-  if (existing) chmodSync(filePath, 0o600)
+  if (existsSync(filePath)) chmodSync(filePath, 0o600)
   const urlAction = writeEnvAssignment({
     filePath,
     key: names.urlKey,
@@ -99,13 +132,21 @@ export function writeLibsqlEnv(options: {
   return { ...names, path: LIBSQL_ENV_FILE, urlAction, tokenAction }
 }
 
-// True only when git says the file would be committed. No git, or no
-// repository, is not a warning.
-export function isUnignoredByGit(filePath: string): boolean {
-  const result = spawnSync('git', ['check-ignore', '-q', basename(filePath)], {
+// Runs git in the file's folder. Null when git is missing or did not answer.
+function gitStatus(args: string[], filePath: string): number | null {
+  return spawnSync('git', [...args, basename(filePath)], {
     cwd: dirname(filePath),
     stdio: 'ignore',
     timeout: 5000,
-  })
-  return result.status === 1
+  }).status
+}
+
+function isTrackedByGit(filePath: string): boolean {
+  return gitStatus(['ls-files', '--error-unmatch', '--'], filePath) === 0
+}
+
+// True only when git says the file would be committed. No git, or no
+// repository, is not a warning.
+export function isUnignoredByGit(filePath: string): boolean {
+  return gitStatus(['check-ignore', '-q'], filePath) === 1
 }

@@ -421,10 +421,14 @@ uses (`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`) are kept, so an app on
 `@libsql/client` needs no code change; without them it writes `LIBSQL_URL` and
 `LIBSQL_AUTH_TOKEN`. Your local `.env` is not changed.
 
-Pause writes to Turso first: this is a copy, not a sync. If rows changed during
-the copy the command says so, exits `1` and writes no env file. Then set the same
-two values on your host and redeploy. `--create` and `--write-env` also work
-with `--source cloudflare-d1`.
+Pause writes to Turso first: this is a copy, not a sync. If a row count changed
+during the copy, the command says so, exits `1` and writes no env file. It
+compares row counts only, so it cannot tell when existing rows were edited
+during the copy.
+
+Then set the same two values on your host and redeploy. `--create` and
+`--write-env` also work with `--source cloudflare-d1`. `--write-env` refuses
+before it creates anything when git tracks `.env.production.local`.
 
 Connection-string sources (paste one URL with `--connection-string`, alias
 `--url`): `postgres`, `mysql`, `mariadb`, `redis`, `valkey`, `vercel-kv`,

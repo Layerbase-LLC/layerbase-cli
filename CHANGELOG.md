@@ -21,9 +21,10 @@ Your local `.env` is not changed. Both work for `cloudflare-d1` too.
 
 ### Changed
 
-`lbase migrate` from Turso or Cloudflare D1 now exits 1 when rows changed in the
-source during the copy, or when row counts do not match. It used to report the
-migration as complete and mention the problem only in the report.
+`lbase migrate` from Turso or Cloudflare D1 now exits 1 when a row count changed
+in the source during the copy, or when the copy's row counts do not match. It
+used to report the migration as complete and mention the problem only in the
+report. Rows edited in place during the copy are not detected.
 
 ### Fixed
 
