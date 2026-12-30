@@ -339,7 +339,10 @@ update them in the dashboard first. It usually says so before it creates
 anything. When it can only tell afterwards, it keeps the snapshot and prints the
 command that loads it.
 
-The limit is 100 MB, checked before anything is created. Desktop-only engines (MongoDB, CockroachDB, SurrealDB) are refused with the
+SQLite and DuckDB files can be up to 1 GB, anything else up to 100 MB. The size
+is checked before anything is created. If the file depends on SQL functions the
+server does not have (a leftover SQLite Sync trigger, for example), promote loads
+it and warns which tables cannot be written to. Desktop-only engines (MongoDB, CockroachDB, SurrealDB) are refused with the
 licensing reason and the closest cloud alternative, and a spindb engine whose
 local backup format the cloud import endpoint cannot restore is refused with a
 pointer at `lbase migrate`. An unsupported source is refused **before** anything

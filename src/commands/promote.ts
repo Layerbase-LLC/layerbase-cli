@@ -62,6 +62,14 @@ import type { CommandFlags } from '@/ui/app'
 // The cloud's import limit. It only answers with the real number once a target
 // database exists, which is too late to refuse without leaving an empty one.
 const MAX_IMPORT_BYTES = 100 * 1024 * 1024
+// These engines restore by copying the file instead of running it as SQL.
+const MAX_FILE_IMPORT_BYTES = 1024 * 1024 * 1024
+
+function maxImportBytes(engine: string): number {
+  return ['sqlite', 'libsql', 'duckdb'].includes(engine)
+    ? MAX_FILE_IMPORT_BYTES
+    : MAX_IMPORT_BYTES
+}
 
 const WHAT_HAPPENS_NEXT =
   'Free tier: it sleeps after an hour idle and wakes on your next connection.'
@@ -524,10 +532,11 @@ export async function runPromote(options: {
     if (size === 0) {
       throw new Error(`Nothing to promote: ${dumpPath} is empty.`)
     }
-    if (size > MAX_IMPORT_BYTES) {
+    const limit = maxImportBytes(target.engine)
+    if (size > limit) {
       throw new Error(
         `Too large to promote: ${formatBytes(size)}. The limit is ` +
-          `${formatBytes(MAX_IMPORT_BYTES)}. Nothing was created.`,
+          `${formatBytes(limit)}. Nothing was created.`,
       )
     }
 
@@ -610,6 +619,8 @@ export async function runPromote(options: {
         onProgress: json ? undefined : (message) => say(message),
       })
 
+      const warned = Boolean(imported.fileWarning || imported.writeWarning)
+
       const connection = await resolveConnection(created)
       const connectionString = connection.url
       const url = await dashboardUrl(created.id)
@@ -640,6 +651,7 @@ export async function runPromote(options: {
           ...(toLibsql ? { authToken: connection.token } : {}),
           dashboardUrl: url,
           bytesUploaded: imported.bytesUploaded,
+          ...(warned ? { warning: imported.message } : {}),
           env,
         })
         return 0
@@ -649,6 +661,7 @@ export async function runPromote(options: {
         `\nPromoted ${describeSource(source)} into "${created.name}" ` +
           `(${formatBytes(imported.bytesUploaded)}).\n\n`,
       )
+      if (warned) process.stderr.write(`Warning: ${imported.message}\n\n`)
       if (connectionString)
         process.stdout.write(`${forOutput(connectionString)}\n\n`)
       process.stdout.write(`Dashboard: ${url}\n`)

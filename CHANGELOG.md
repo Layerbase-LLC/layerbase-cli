@@ -2,6 +2,15 @@
 
 Notable changes to the `layerbase` CLI. Newest first.
 
+## Unreleased
+
+### Added
+
+- `lbase promote` and `lbase import` take SQLite, libSQL and DuckDB files up to
+  1 GB. SQL dumps and other backups keep the 100 MB limit.
+- `lbase promote` prints a warning when an imported SQLite file has tables that
+  cannot be written to, or may be missing its newest rows.
+
 ## 2.10.1
 
 ### Fixed
