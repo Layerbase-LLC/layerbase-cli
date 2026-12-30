@@ -1352,6 +1352,8 @@ export type PresignImportResult = {
   uploadUrl: string
   r2Key: string
   maxBytes: number
+  /** The limit for a whole-database file; an older server omits it. */
+  restoreMaxBytes?: number
   expiresInSeconds: number
 }
 
@@ -1371,7 +1373,7 @@ export async function presignImport(
 // CloudApiError so the command layer reports it uniformly.
 export async function uploadToPresignedUrl(
   url: string,
-  body: Buffer | Uint8Array,
+  body: Blob | Buffer | Uint8Array,
 ): Promise<void> {
   let response: Response
   try {
@@ -1398,6 +1400,10 @@ export type ImportFromR2Result = {
   database: string
   engine: string
   bytesUploaded: number
+  /** Rows may have stayed behind in the source's -wal file. */
+  fileWarning?: string
+  /** Tables whose writes fail: the file needs functions the server lacks. */
+  writeWarning?: { missing: string[]; tables: string[] }
 }
 
 export async function importFromR2(options: {

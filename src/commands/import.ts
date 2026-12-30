@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, openAsBlob, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,7 +16,7 @@ import { isDuckdbHeader, isSqliteHeader, probePath } from '@/lib/promote-source'
 import type { CommandFlags } from '@/ui/app'
 
 // Warn (not block) above this size; the cloud enforces its own hard cap and
-// returns the authoritative maxBytes from the presign call.
+// returns the authoritative limit from the presign call.
 const LARGE_FILE_WARN_BYTES = 50 * 1024 * 1024
 
 export function formatBytes(bytes: number): string {
@@ -44,14 +44,16 @@ export async function uploadAndImport(options: {
   const { filePath, size, targetId, onProgress } = options
 
   const presign = await presignImport(targetId)
-  if (size > presign.maxBytes) {
+  const limit = presign.restoreMaxBytes ?? presign.maxBytes
+  if (size > limit) {
     throw new Error(
-      `File too large: ${formatBytes(size)}. Maximum import size is ${formatBytes(presign.maxBytes)}.`,
+      `File too large: ${formatBytes(size)}. Maximum import size is ${formatBytes(limit)}.`,
     )
   }
 
   onProgress?.('Uploading dump...')
-  await uploadToPresignedUrl(presign.uploadUrl, readFileSync(filePath))
+  // A Blob streams from disk, so a large file is never held in memory.
+  await uploadToPresignedUrl(presign.uploadUrl, await openAsBlob(filePath))
 
   onProgress?.('Restoring...')
   return importFromR2({ targetId, r2Key: presign.r2Key })
