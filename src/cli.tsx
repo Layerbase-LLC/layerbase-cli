@@ -260,7 +260,8 @@ const PROMOTE_HELP = `
     DuckDB, SQL dumps and PGlite -> PostgreSQL, a spindb container -> the same
     engine in the cloud (SQLite and libSQL follow --target). Desktop-only engines
     (MongoDB, CockroachDB, SurrealDB) are refused with the licensing reason and
-    the closest cloud alternative. Up to 100 MB.
+    the closest cloud alternative. SQLite and DuckDB
+    files can be up to 1 GB, anything else up to 100 MB.
 
   PGlite data directories
     Not supported directly (that would ship several MB of WASM in every
