@@ -72,7 +72,7 @@ function maxImportBytes(engine: string): number {
 }
 
 const WHAT_HAPPENS_NEXT =
-  'Free tier: it sleeps after an hour idle and wakes on your next connection.'
+  'Free tier: it sleeps after 15 minutes idle (30 for MySQL and MariaDB) and wakes on your next connection.'
 
 async function listSpindbInstances(): Promise<SpindbInstance[]> {
   // --no-scan: without it spindb scans the cwd for stray database files and can

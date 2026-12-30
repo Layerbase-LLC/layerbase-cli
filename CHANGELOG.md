@@ -11,6 +11,11 @@ Notable changes to the `layerbase` CLI. Newest first.
 - `lbase promote` prints a warning when an imported SQLite file has tables that
   cannot be written to, or may be missing its newest rows.
 
+### Fixed
+
+- `lbase promote` states the real idle time before a free database sleeps. It said
+  an hour.
+
 ## 2.10.1
 
 ### Fixed
